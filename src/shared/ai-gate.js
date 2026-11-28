@@ -39,6 +39,8 @@ const AI_OFF_CODE = 'TVCM-AI-OFF';
 /** Raised when the SCHEDULER asks for one outside the automatic window. */
 const AI_OUTSIDE_WINDOW_CODE = 'TVCM-AI-OUTSIDE-WINDOW';
 
+const cme = require('./cme-calendar.js');
+
 /** The window's defaults, in America/Chicago, as Jim gave them. */
 const DEFAULT_AUTO_START = '07:30';
 const DEFAULT_AUTO_END   = '16:30';
@@ -70,12 +72,19 @@ function chicagoClock(now) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Chicago', hour12: false,
     hour: '2-digit', minute: '2-digit', weekday: 'short',
+    year: 'numeric', month: '2-digit', day: '2-digit',
   }).formatToParts(at);
   const get = (type) => (parts.find(p => p.type === type) || {}).value;
   const hour = Number(get('hour')) % 24;      // en-US can render midnight as 24
   const minute = Number(get('minute'));
   const names = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-  return { minutes: hour * 60 + minute, weekday: names[get('weekday')] };
+  return {
+    minutes: hour * 60 + minute,
+    weekday: names[get('weekday')],
+    // The CALENDAR date in Chicago, which is what the holiday table is keyed by. Read
+    // from the same formatToParts call so it cannot disagree with the clock beside it.
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+  };
 }
 
 /** The window as configured, falling back to Jim's defaults when a field is unusable. */
@@ -86,20 +95,38 @@ function autoWindow(settings) {
   return { start, end, startMinutes: parseHhMm(start), endMinutes: parseHhMm(end) };
 }
 
-/** Mon–Fri in Chicago. CME holidays are not known to the app — see the report. */
+/** Mon–Fri in Chicago. Says nothing about holidays — `isTradingDay` is the whole rule. */
 function isTradingWeekday(now) {
   const d = chicagoClock(now).weekday;
   return d >= 1 && d <= 5;
 }
 
 /**
+ * A day CME equity-index futures actually trade: a weekday that is not a full close.
+ *
+ * TVCM-46 had only the weekday half, so on Thursday 2026-11-26 — Thanksgiving, with the
+ * exchange shut — TVCM analysed a chart that was not moving, bar after bar, for nine
+ * hours, and paid for every one. An early close is still a trading day; it just ends
+ * sooner, which `insideAutoWindow` handles.
+ */
+function isTradingDay(now) {
+  if (!isTradingWeekday(now)) return false;
+  return !cme.isFullClose(chicagoClock(now).date);
+}
+
+/**
  * Inside the automatic window: at or after the start and STRICTLY BEFORE the end, so
  * "07:30–16:30" means the 07:30 bar is analysed and the 16:30 one is not.
+ *
+ * On a CME early close the end is the CLOSE, not the configured 16:30 — there is nothing
+ * to analyse after the exchange has stopped, and the window is a spending limit.
  */
 function insideAutoWindow(settings, now) {
   const w = autoWindow(settings);
-  const { minutes } = chicagoClock(now);
-  return minutes >= w.startMinutes && minutes < w.endMinutes;
+  const { minutes, date } = chicagoClock(now);
+  const early = cme.earlyCloseMinutes(date);
+  const end = early === null ? w.endMinutes : Math.min(w.endMinutes, early);
+  return minutes >= w.startMinutes && minutes < end;
 }
 
 /**
@@ -108,7 +135,7 @@ function insideAutoWindow(settings, now) {
  */
 function aiAutoAllowed(settings, now) {
   if (!aiAllowed(settings)) return false;
-  if (!isTradingWeekday(now)) return false;
+  if (!isTradingDay(now)) return false;
   return insideAutoWindow(settings, now);
 }
 
@@ -140,13 +167,28 @@ function autoWindowText(settings) {
 function autoStatusText(settings, now) {
   if (!aiAllowed(settings)) return AI_OFF_MESSAGE;
   if (!isTradingWeekday(now)) return `${autoWindowText(settings)} (weekend)`;
-  if (!insideAutoWindow(settings, now)) return autoWindowText(settings);
+  const { date } = chicagoClock(now);
+  if (cme.isFullClose(date)) {
+    return `${autoWindowText(settings)} (closed — ${cme.holidayName(date)})`;
+  }
+  if (!insideAutoWindow(settings, now)) {
+    const early = cme.earlyCloseMinutes(date);
+    return early === null ? autoWindowText(settings)
+      : `${autoWindowText(settings)} (early close ${spokenTime(hhmm(early))} CT — ${cme.holidayName(date)})`;
+  }
   return null;
+}
+
+/** "12:15" from 735 minutes past midnight, for the sentence above. */
+function hhmm(minutes) {
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
 module.exports = {
   AI_OFF_MESSAGE, AI_OFF_REASON, AI_OFF_CODE, AI_OUTSIDE_WINDOW_CODE,
   DEFAULT_AUTO_START, DEFAULT_AUTO_END,
-  parseHhMm, spokenTime, chicagoClock, autoWindow, isTradingWeekday, insideAutoWindow,
+  parseHhMm, spokenTime, chicagoClock, autoWindow, isTradingWeekday, isTradingDay,
+  insideAutoWindow,
   aiAllowed, aiAutoAllowed, aiManualAllowed, aiOffReason, autoWindowText, autoStatusText,
 };
