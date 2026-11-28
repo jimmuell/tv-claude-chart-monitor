@@ -102,6 +102,17 @@ export class LiveFeedReader {
   private truncationSaid: string | null = null;
   /** The raw fills of the last good read, before corrections, for the imbalance check. */
   private lastRawFills: any[] = [];
+  /**
+   * The sessions the last good read priced FROM THEIR FIRST ROW, and the ones it refused
+   * to price at all because the window may have been cut inside them.
+   *
+   * Both are published because "the feed has rows for this day" and "the feed saw this
+   * day whole" are different claims, and TVCM-48 found three features quietly relying on
+   * the second while only checking the first: the daily ledger, the correction imbalance
+   * check, and the 11-19 figure itself.
+   */
+  private lastCoveredSessions: string[] = [];
+  private lastOutOfWindow:     string[] = [];
   /** Everything the last good read produced, so the window can show trades and fills too. */
   private lastSessions:   ImportedSession[] = [];
   private lastTrades:     ImportedTrade[]   = [];
@@ -215,7 +226,16 @@ export class LiveFeedReader {
       // on 2026-11-18 that was three fills inside a session — a phantom +5 that carried
       // through every later day and put +$1,731.80 on the menu bar against AMP's +$177.50
       // (TVCM-45 §4.1, TVCM-47).
-      const anchored = liveFeed.anchorFills(feed.fills, liveFeed.sumPositionQty(payload.positions));
+      // TVCM-49: the flag matters as much as the position. A proven-flat point only
+      // proves the book was empty at that moment — never that nothing traded before it —
+      // so when TradingView says the history is cut short the oldest visible session is
+      // dropped rather than priced from however much of it happened to be in the window.
+      // `today` is passed because AMP keeps the current session in orders(), which carries
+      // no 500-row cap, so the cap cannot have hidden the start of it.
+      const anchored = liveFeed.anchorFills(feed.fills, liveFeed.sumPositionQty(payload.positions), {
+        historyTruncated: payload.historyTruncated === true,
+        currentSession:   currentSessionDate(new Date(at)),
+      });
       if (!anchored.anchored) {
         return this.hardFail(at, payload, 'unreadable', liveFeed.TRUNCATED_CODE, anchored.reason);
       }
@@ -294,6 +314,8 @@ export class LiveFeedReader {
       const blindDetail = shape.empty ? ' (nothing was returned, so the shape proved nothing)' : '';
 
       this.lastRawFills = anchored.fills || [];
+      this.lastCoveredSessions = anchored.coveredSessions || [];
+      this.lastOutOfWindow     = anchored.outOfWindowSessions || [];
       // Its own latch: logOnce() shares one slot with the fault codes, and the "recovered"
       // line clears that slot on every healthy poll — which made this print every five
       // seconds instead of once.
@@ -425,9 +447,25 @@ export class LiveFeedReader {
     return this.getState();
   }
 
+  /**
+   * True when the feed saw this session from its FIRST row, so a total for it is a total
+   * and not a fragment. False for a session on the edge of a cut-short history, for one
+   * the anchor falls inside, and for one the feed has never seen.
+   */
+  coversSessionFromStart(sessionDate: string): boolean {
+    return this.lastCoveredSessions.includes(sessionDate);
+  }
+
+  /** The sessions this reading refused to price — out of TradingView's window. */
+  outOfWindowSessions(): string[] {
+    return this.lastOutOfWindow.slice();
+  }
+
   /** Forgets every held record. Called whenever the held session can no longer be trusted. */
   private clearHeld(): void {
     this.lastSessions = [];
+    this.lastCoveredSessions = [];
+    this.lastOutOfWindow     = [];
     this.lastTrades   = [];
     this.lastFills    = [];
     this.lastBoundaries.clear();

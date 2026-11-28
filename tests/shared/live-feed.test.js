@@ -909,3 +909,95 @@ test('the mismatch warning names the cause, and does not invent a missing fill',
     assert.ok(lf.positionMismatch({ ...base, historyTruncated: truncated }).message.length <= 120);
   }
 });
+
+// ── TVCM-49 Task 2: the edge of the window is not the start of a session ──
+//
+// TVCM-47 made the ledger start where the broker PROVES the book was empty. TVCM-48 then
+// found what that still cannot prove: on 2026-11-19 the anchor landed on row 0 of the
+// 500-row window at 08:56:07, the walk back did pass through zero there, and the rule
+// accepted it — reporting `truncated: false` and `droppedSessions: []` for a session
+// whose earliest rows were gone. The anchor proves the book was EMPTY at 08:56:07. It
+// does not prove NOTHING TRADED BEFORE IT, and round trips before 08:56 leave the book
+// empty while taking their P&L with them. 11-19 was priced ~$465 light, confidently,
+// with no warning at all.
+//
+// So when TradingView tells us the history is cut short, the oldest visible session is
+// never treated as complete. It is dropped BEFORE the anchor is chosen — before, because
+// its own rows are exactly what manufactured the false anchor.
+
+/** 11-19 as the window really showed it: a partial session that happens to net to zero. */
+const PARTIAL_1119 = [
+  lfFill('Buy',  5, 7600.00, '2026-11-19 08:56:07', '2026-11-19'),
+  lfFill('Sell', 5, 7595.00, '2026-11-19 09:30:00', '2026-11-19'),
+];
+/** 11-20, complete, opening and closing flat. */
+const FULL_1120 = [
+  lfFill('Sell', 2, 6950.75, '2026-11-19 19:49:10', '2026-11-20'),
+  lfFill('Buy',  2, 6940.75, '2026-11-20 09:00:00', '2026-11-20'),
+];
+
+test('a truncated window never prices its oldest visible session', () => {
+  const out = lf.anchorFills(PARTIAL_1119.concat(FULL_1120), 0, { historyTruncated: true });
+  assert.strictEqual(out.anchored, true);
+  assert.deepStrictEqual(out.outOfWindowSessions, ['2026-11-19']);
+  assert.deepStrictEqual(out.coveredSessions, ['2026-11-20']);
+  assert.strictEqual(out.anchorTime, '2026-11-19 19:49:10', 'the anchor moved off the window edge');
+  assert.strictEqual(out.truncated, true, 'a dropped session is a truncated reading');
+  assert.match(out.reason, /out of TradingView.s window/);
+  assert.match(out.reason, /2026-11-19/);
+});
+
+test('the fault it fixes: the same rows priced 11-19 as if it were complete', () => {
+  // Pinned so it cannot come back unnoticed. Without the flag the oldest visible row IS
+  // the anchor, and 11-19 is published from half a session.
+  const blind = lf.anchorFills(PARTIAL_1119.concat(FULL_1120), 0);
+  assert.strictEqual(blind.anchorTime, '2026-11-19 08:56:07');
+  assert.deepStrictEqual(blind.coveredSessions, ['2026-11-19', '2026-11-20']);
+  assert.strictEqual(blind.truncated, false, 'and it said so with no warning whatsoever');
+});
+
+test('an untruncated window still keeps every session it can see', () => {
+  const out = lf.anchorFills(PARTIAL_1119.concat(FULL_1120), 0, { historyTruncated: false });
+  assert.deepStrictEqual(out.outOfWindowSessions, []);
+  assert.deepStrictEqual(out.coveredSessions, ['2026-11-19', '2026-11-20']);
+  assert.strictEqual(out.truncated, false);
+});
+
+test('the CURRENT session is never dropped — orders() is not capped, ordersHistory() is', () => {
+  // The 500-row cap is applied to ordersHistory(); AMP keeps the current session in
+  // orders(), uncapped. Dropping today because the history behind it is long would blank
+  // the one number Jim acts on, for no reason at all.
+  const out = lf.anchorFills(FULL_1120, 0, { historyTruncated: true, currentSession: '2026-11-20' });
+  assert.deepStrictEqual(out.outOfWindowSessions, []);
+  assert.deepStrictEqual(out.coveredSessions, ['2026-11-20']);
+  assert.strictEqual(out.truncated, false);
+});
+
+test('dropping the oldest session can leave nothing anchorable, and that is said plainly', () => {
+  const out = lf.anchorFills(PARTIAL_1119, 0, { historyTruncated: true });
+  assert.strictEqual(out.anchored, false);
+  assert.strictEqual(out.truncated, true);
+  assert.deepStrictEqual(out.fills, []);
+  assert.deepStrictEqual(out.outOfWindowSessions, ['2026-11-19']);
+  assert.match(out.reason, /out of TradingView.s window/);
+});
+
+test('a dropped edge session and a dropped mid-anchor session are both reported', () => {
+  // 11-19 goes for being on the edge; 11-17's rows sit before the anchor as they always
+  // did. Both reasons appear, because they are different reasons.
+  const all = CUT_TUESDAY.concat(PARTIAL_1119, FULL_1120);
+  const out = lf.anchorFills(all, 0, { historyTruncated: true });
+  assert.deepStrictEqual(out.outOfWindowSessions, ['2026-11-17']);
+  assert.ok(!out.coveredSessions.includes('2026-11-17'));
+  assert.match(out.reason, /2026-11-17/);
+});
+
+test('the prices that survive the drop are the ones AMP itself reports', () => {
+  // TVCM-48's table, reproduced from the rule rather than from a live read: once 11-19
+  // is out, what is left prices to AMP's own gross.
+  const out = lf.anchorFills(PARTIAL_1119.concat(FULL_1120), 0, { historyTruncated: true });
+  const priced = analyseFills(out.fills, { perContractSideFee: 0.59 });
+  assert.deepStrictEqual(priced.sessions.map(s => s.sessionDate), ['2026-11-20']);
+  assert.strictEqual(priced.sessions[0].grossPnl, 100.00);   // 10 pts x 2 x $5
+  assert.strictEqual(priced.sessions[0].openPositionAtEnd, 0);
+});

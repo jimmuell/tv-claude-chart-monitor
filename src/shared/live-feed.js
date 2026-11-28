@@ -518,6 +518,9 @@ function prevDayBalanceFrom(payload) {
 /** Raised when the visible history cannot be anchored to a position the broker proves. */
 const TRUNCATED_CODE = 'TVCM-LF-TRUNCATED';
 
+/** What a session on the edge of a cut-short history is worth: nothing, said out loud. */
+const OUT_OF_WINDOW_REASON = "not priced — out of TradingView's window";
+
 /**
  * Where the FIFO ledger may start.
  *
@@ -540,16 +543,43 @@ const TRUNCATED_CODE = 'TVCM-LF-TRUNCATED';
  * falls inside is not half-priced — it is left out, and the export owns it as it always
  * has. If no zero-crossing exists at all, nothing can be priced and the feed says so
  * rather than publishing an offset ledger: correct, or refuse.
+ *
+ * **TVCM-49: proven flat is not the same as proven complete.** On 2026-11-19 the anchor
+ * landed on row 0 of the 500-row window, at 08:56:07. The walk back did pass through zero
+ * there and the row did begin a session, so the rule accepted it and reported
+ * `truncated: false`. But a zero only proves the book was EMPTY at that moment — never
+ * that nothing traded before it, and a round trip before 08:56 leaves the book empty
+ * while taking its P&L away with it. 11-19 was published ~$465 light with no warning.
+ *
+ * So when TradingView says the history is cut short, the OLDEST visible session is
+ * dropped before the anchor is chosen — before, because its own rows are what manufacture
+ * the false anchor — and it is reported as `outOfWindowSessions`, not priced at all. The
+ * current session is exempt: AMP keeps it in `orders()`, which carries no 500-row cap, so
+ * the cap can never have hidden the start of it.
+ *
+ * `options` is `{ historyTruncated, currentSession }`. Both absent is the old behaviour,
+ * which is why the signature grew an options bag rather than two positional arguments.
  */
-function anchorFills(fills, livePositionQty) {
-  const rows = (fills || []).filter(Boolean)
+function anchorFills(fills, livePositionQty, options) {
+  const opts = options || {};
+  const all = (fills || []).filter(Boolean)
     .slice().sort((a, b) => (String(a.fillTime) < String(b.fillTime) ? -1 : 1));
+
+  // The window's own edge. Dropped first, so the anchor cannot be chosen from the rows
+  // that are themselves the evidence the window is cut.
+  const outOfWindow = [];
+  if (opts.historyTruncated) {
+    const oldest = sessionsOf(all)[0];
+    if (oldest && oldest !== opts.currentSession) outOfWindow.push(oldest);
+  }
+  const rows = outOfWindow.length === 0
+    ? all : all.filter(r => !outOfWindow.includes(r.sessionDate));
 
   // With no answer from the broker there is nothing to anchor against, and an unanchored
   // ledger is exactly what this exists to stop.
   if (livePositionQty === null || livePositionQty === undefined || !Number.isFinite(Number(livePositionQty))) {
     return { fills: [], anchorTime: null, anchored: false, truncated: true,
-             coveredSessions: [], droppedSessions: sessionsOf(rows),
+             coveredSessions: [], droppedSessions: sessionsOf(rows), outOfWindowSessions: outOfWindow,
              reason: 'the broker reported no position to anchor the ledger against' };
   }
 
@@ -575,8 +605,10 @@ function anchorFills(fills, livePositionQty) {
   }
   if (usable.length === 0) {
     return { fills: [], anchorTime: null, anchored: false, truncated: true,
-             coveredSessions: [], droppedSessions: sessionsOf(rows),
-             reason: 'the visible history never reaches a session that starts from a flat position, so no part of it can be priced' };
+             coveredSessions: [], droppedSessions: sessionsOf(rows), outOfWindowSessions: outOfWindow,
+             reason: outOfWindow.length > 0
+               ? `${outOfWindow.join(', ')} is ${OUT_OF_WINDOW_REASON}, and nothing older starts from a flat position`
+               : 'the visible history never reaches a session that starts from a flat position, so no part of it can be priced' };
   }
 
   // The oldest usable point keeps the most history that can be trusted.
@@ -587,15 +619,27 @@ function anchorFills(fills, livePositionQty) {
   const covered = sessionsOf(kept);
   const dropped = sessionsOf(rows.slice(0, anchorIndex));
 
+  // Two different faults, two different sentences. A session dropped for sitting on the
+  // window's edge was never fully visible; one dropped for sitting before the anchor was
+  // visible but cannot be priced from a position nobody proved.
+  const notes = [];
+  if (outOfWindow.length > 0) {
+    notes.push(`${outOfWindow.join(', ')} ${outOfWindow.length === 1 ? 'is' : 'are'} ${OUT_OF_WINDOW_REASON}`);
+  }
+  if (dropped.length > 0) {
+    notes.push(`the visible history starts inside ${dropped.join(', ')}, so ${dropped.length === 1 ? 'that session is' : 'those sessions are'} left to the export`);
+  }
+
   return {
     fills: kept,
     anchorTime,
     anchored: true,
-    truncated: dropped.length > 0,
+    truncated: dropped.length > 0 || outOfWindow.length > 0,
     coveredSessions: covered,
     droppedSessions: dropped,
-    reason: dropped.length === 0 ? null
-      : `the visible history starts inside ${dropped.join(', ')}, so ${dropped.length === 1 ? 'that session is' : 'those sessions are'} left to the export`,
+    /** Sessions left unpriced because the window may not have shown all of them. */
+    outOfWindowSessions: outOfWindow,
+    reason: notes.length === 0 ? null : notes.join('; '),
   };
 }
 
@@ -811,7 +855,7 @@ module.exports = {
   crossCheck, sumBrokerProfit, sumOpenQty, sumPositionQty, positionMismatch, POSITION_GRACE_MS,
   brokerSessionGross,
   prevDayBalanceFrom,
-  TRUNCATED_CODE, anchorFills, signedQty, sessionsOf,
+  TRUNCATED_CODE, OUT_OF_WINDOW_REASON, anchorFills, signedQty, sessionsOf,
   chicagoStamp, chicagoStampFromIso, sessionDateForEpoch, decodeSide,
   executionsToFills, ordersToFills, fillsFromPayload,
   analyseExecutions, analyseFeed, liveFeedExpression,
