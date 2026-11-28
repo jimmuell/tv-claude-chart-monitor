@@ -348,3 +348,25 @@ test('an empty journal prices to nothing rather than throwing', () => {
   assert.deepStrictEqual(r.trades, []);
   assert.deepStrictEqual(r.fills, []);
 });
+
+test('the trade count is the whole day’s, not just the first segment’s', () => {
+  // The window reads it off session.tradeReconciliation. Carried from segment 0 alone it
+  // would under-report every day that spans a reset — and "Trades 0" next to a real net
+  // is exactly the kind of quietly wrong number this prompt exists to stop.
+  const { journal } = run([reading(TRADE_A), reading([]), reading(TRADE_C)]);
+  const s = pj.priceAll(journal, RATE).sessions[0];
+  assert.strictEqual(s.tradeReconciliation.tradeCount, 2, 'one closed trade in each segment');
+  assert.strictEqual(s.tradeReconciliation.tradeIds.length, 2);
+  assert.strictEqual(new Set(s.tradeReconciliation.tradeIds).size, 2, 'and they are distinct');
+  // The session figures on it are the summed ones, so nothing reads a segment as the day.
+  assert.strictEqual(s.tradeReconciliation.sessionNet, s.netPnl);
+  assert.strictEqual(s.tradeReconciliation.sessionGross, s.grossPnl);
+});
+
+test('a trade the reset ended is listed as open on the day, not lost', () => {
+  const withOpen = TRADE_A.concat([exec(5, 1, 3, 7020, '2026-11-20T17:00:00Z')]);
+  const { journal } = run([reading(withOpen, { openQty: 3 }), reading([]), reading(TRADE_C)]);
+  const s = pj.priceAll(journal, RATE).sessions[0];
+  assert.strictEqual(s.tradeReconciliation.openTradeIds.length, 1);
+  assert.strictEqual(s.tradeReconciliation.tradeCount, 2, 'the two that closed');
+});

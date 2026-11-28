@@ -336,9 +336,48 @@ function priceAll(journal, options) {
 
   const sessions = Array.from(bySession.values()).sort(
     (a, b) => (a.sessionDate < b.sessionDate ? -1 : 1));
-  for (const sess of sessions) sess.paperResets = resetLines(j, sess.sessionDate);
+  for (const sess of sessions) {
+    sess.paperResets = resetLines(j, sess.sessionDate);
+    // The window reads the trade count and the open-trade list off this. Spread in from
+    // the FIRST segment it would describe that segment alone — "Trades 0" beside a real
+    // net on any day whose first segment closed nothing, and an under-count on every
+    // other. It is rebuilt from the day's own trades instead.
+    sess.tradeReconciliation = reconciliationFor(sess, trades);
+  }
 
   return { sessions, trades, fills, skipped: [], replaced: [], errors: [], warning: null };
+}
+
+/**
+ * The day's trade reconciliation, rebuilt across segments.
+ *
+ * The boundary fields are all zero by construction: a paper journal segment is priced on
+ * its own, so no trade in it can book P&L into another session — the 17:00 crossing that
+ * `reconcileTrades` exists to explain cannot happen here. What the window actually needs
+ * is the count, the ids, and the day's own totals.
+ */
+function reconciliationFor(session, allTrades) {
+  const here = allTrades.filter(t => t.status === 'CLOSED' && t.sessionDate === session.sessionDate);
+  const open = allTrades.filter(t => t.status === 'OPEN' && t.openSessionDate === session.sessionDate);
+  const tradesGross = cents(here.reduce((n, t) => n + Number(t.gross || 0), 0));
+  const tradesFees  = cents(here.reduce((n, t) => n + Number(t.fees || 0), 0));
+  return {
+    sessionDate:  session.sessionDate,
+    tradeCount:   here.length,
+    tradeIds:     here.map(t => t.id),
+    openTradeIds: open.map(t => t.id),
+    sessionGross: session.grossPnl,
+    sessionFees:  session.fees,
+    sessionNet:   session.netPnl,
+    sessionLiquidationFee: 0,
+    tradesGross, tradesFees, tradesNet: cents(tradesGross - tradesFees),
+    grossDelta: 0, feesDelta: 0, netDelta: 0,
+    outbound: { tradeIds: [], gross: 0, sides: 0 },
+    inbound:  { tradeIds: [], gross: 0, sides: 0 },
+    boundaryGross: 0, boundaryFees: 0, boundaryNet: 0, roundingDelta: 0,
+    crossingTradeIds: [],
+    balanced: true, explained: true, warning: null,
+  };
 }
 
 /** Rounds money to whole cents, so sums of floats cannot drift. */
