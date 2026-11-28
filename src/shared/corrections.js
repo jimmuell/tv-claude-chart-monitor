@@ -131,7 +131,15 @@ function validateSuggestion(input) {
   const need = i.imbalanceQty === null || i.imbalanceQty === undefined ? null : Math.abs(Number(i.imbalanceQty));
   if (!Number.isFinite(qty) || qty <= 0) {
     problems.push('the size is not a quantity');
-  } else if (need !== null && Number.isFinite(need) && qty !== need) {
+  } else if (need !== null && Number.isFinite(need) && need > 0 && qty !== need) {
+    // `need > 0` since TVCM-49. The old guard was `qty !== need`, which ZERO passes —
+    // so the moment a session's visible rows netted to zero, every correction for it was
+    // flagged "the size is 1 but the rows are out by 0". Rows that BALANCE are what a
+    // correctly closed session looks like: it is what you get once the correction is
+    // accounted for, or once the broker's own closing fill has appeared. The rule was
+    // self-defeating — the better the correction, the likelier the flag — and a flag
+    // that fires on good data is a flag Jim learns to ignore, including the one that
+    // matters. An imbalance of zero is NO EVIDENCE, never a contradiction.
     problems.push(`the size is ${qty} but the rows are out by ${need}`);
   }
   if (i.bar && Number.isFinite(price) && !priceInBar(price, i.bar)) {

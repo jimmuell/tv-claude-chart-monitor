@@ -539,3 +539,50 @@ test('the interval is the smallest gap, so a gap in the data does not widen a ba
   assert.strictEqual(c.barFor(bars, Date.parse('2026-11-17T14:15:00Z')), null, 'the hole is not covered');
   assert.strictEqual(c.barFor(bars, Date.parse('2026-11-17T14:30:30Z')).low, 7450);
 });
+
+// ── TVCM-49 Task 4: an imbalance of zero is no evidence, not a contradiction ──
+//
+// The flag on Jim's 2026-11-17 correction was self-defeating. validateSuggestion asked
+// "does the correction's size equal the imbalance in the visible rows?" and the guard was
+// `need !== null && Number.isFinite(need) && qty !== need` — which ZERO passes. So the
+// moment the visible rows for a session netted to zero, a 1-contract correction was
+// flagged as "the size is 1 but the rows are out by 0".
+//
+// But rows that balance is what a CORRECTLY CLOSED session looks like: it is what you get
+// when the correction is already accounted for, or when the broker's own closing fill has
+// since appeared. The better the correction, the likelier the flag — and a flag that
+// fires on good data teaches Jim to ignore the one that matters.
+
+test('an imbalance of zero does not contradict a correction', () => {
+  const v = c.validateSuggestion({ price: 7331.75, qty: 1, imbalanceQty: 0 });
+  assert.strictEqual(v.ok, true, 'rows that balance can never be a reason to doubt a fill');
+  assert.deepStrictEqual(v.problems, []);
+});
+
+test('a real imbalance of the wrong size is still caught', () => {
+  // The check this exists for must not be weakened: a 5-lot correction against rows out
+  // by 1 is still wrong, and so is a 1-lot against rows out by 3.
+  assert.match(c.validateSuggestion({ price: 7331.75, qty: 5, imbalanceQty: -1 }).problems[0],
+    /the size is 5 but the rows are out by 1/);
+  assert.match(c.validateSuggestion({ price: 7331.75, qty: 1, imbalanceQty: 3 }).problems[0],
+    /the size is 1 but the rows are out by 3/);
+  assert.strictEqual(c.validateSuggestion({ price: 7331.75, qty: 1, imbalanceQty: -1 }).ok, true);
+});
+
+test('no imbalance at all is still no evidence, as it always was', () => {
+  for (const q of [null, undefined, NaN, 'n/a']) {
+    assert.strictEqual(c.validateSuggestion({ price: 7331.75, qty: 1, imbalanceQty: q }).ok, true, String(q));
+  }
+});
+
+test('Jim’s own 2026-11-17 correction passes every rule', () => {
+  // Buy 1 @ 7331.75, which AMP's 17-NOV statement lists as trade 29403651. With the
+  // visible rows netting to zero it was flagged NEEDS REVIEW; it must not be.
+  const r = c.reviewCorrection({
+    id: 'c-2026-11-17-13:53:56-Buy-1', side: 'Buy', qty: 1, price: 7331.75,
+    fillTime: '2026-11-17 13:53:56', sessionDate: '2026-11-17',
+    source: 'inferred from balance', createdAt: 1794950832501,
+  }, { imbalanceQty: 0 });
+  assert.strictEqual(r.needsReview, false);
+  assert.deepStrictEqual(r.problems, []);
+});

@@ -671,7 +671,11 @@ export function App() {
             : !hasData
               ? <Empty state={state} />
               : tab === 'summary' ? <><Summary detail={detail!} state={state} />
-                  <CorrectionList corrections={corrections}
+                  {/* Only this day's corrections. The list used to be handed every one of
+                      them with no filter on sessionDate, so Jim's 11-17 correction sat
+                      under every day's Summary — including today's, next to today's
+                      totals, which is what made it read as a flag on today (TVCM-48). */}
+                  <CorrectionList corrections={corrections.filter(c => c.sessionDate === selected)}
                                   onRemove={(id) => { void window.pnlApi.removeCorrection(id).then(refreshCorrections); }} /></>
               : tab === 'trades'  ? <Trades detail={detail!} />
               : <Fills detail={detail!} />}

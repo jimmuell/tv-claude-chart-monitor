@@ -739,8 +739,14 @@ function correctionsWithReview(): unknown[] {
   return rows.map((c) => {
     const opening = openingStore?.get(mode, c.sessionDate) as
       (import('../shared/types').OpeningBalanceRecord & { changedAt?: number | null; previousBalance?: number | null }) | null;
+    // The imbalance is only evidence when the feed saw the correction's session from its
+    // FIRST row. Measured over a PART of a session it means nothing — TVCM-48 found
+    // rawImbalance('2026-11-19') returning 0 while the real session was ~$465 short, so a
+    // correction dated 11-19 would have been flagged for an imbalance that was an artifact
+    // of the window. Null is what the validator already reads as "no evidence" (TVCM-49).
+    const covered = liveFeed?.coversSessionFromStart(c.sessionDate) === true;
     const review = correctionsLib.reviewCorrection(c, {
-      imbalanceQty: liveFeed?.rawImbalance(c.sessionDate) ?? null,
+      imbalanceQty: covered ? (liveFeed?.rawImbalance(c.sessionDate) ?? null) : null,
       // Bars are deliberately not supplied: the active chart is not guaranteed to be the
       // instrument that traded, and a wrong bar would reject a good price (TVCM-42 §7).
       bars: null,
