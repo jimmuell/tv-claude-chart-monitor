@@ -93,6 +93,18 @@ function supersedes(existing) {
  *
  * The no-fill equality check is kept as corroboration, and as the only evidence available
  * when there is no previous session on record to compare against.
+ *
+ * **TVCM-49: that is exactly wrong across a weekend, and it cost 2026-11-23.** Nothing
+ * traded on 11-22, so opening(11-23) IS opening(11-22) — 8,737.17, the figure the 23-NOV
+ * statement prints as ACCOUNT CASH BALANCE. AMP's number was correct and unchanged, and
+ * the guard refused it for being unchanged. TVCM-OB-NOT-ROLLED fired at Sun 17:00:02 and
+ * would have fired forever, because the evidence it waits for could never arrive: cash
+ * cannot move without trading. The hole then broke the AMP-net formula for two days.
+ *
+ * So an unchanged figure only proves "not rolled" when the previous session ACTUALLY
+ * TRADED. `previousSessionTraded` carries that, from TVCM's own ledger. Not knowing is
+ * NOT the same as knowing it did not: absent evidence keeps the refusal, or the guard
+ * would switch itself off everywhere there is no ledger to consult.
  */
 function hasRolled(input) {
   const i = input || {};
@@ -103,8 +115,11 @@ function hasRolled(input) {
 
   if (priorKnown) {
     // AMP still showing the previous session's opening means it has not rolled, whether
-    // or not anything has traded since.
-    if (Math.abs(prev - Number(priorRaw)) <= ROLL_TOLERANCE) return false;
+    // or not anything has traded since — UNLESS the previous session did not trade, in
+    // which case an unchanged balance is what a rolled one looks like (TVCM-49).
+    if (Math.abs(prev - Number(priorRaw)) <= ROLL_TOLERANCE) {
+      return i.previousSessionTraded === false ? noFillsAgree(i) : false;
+    }
     // It has moved. With no fills yet, the pair must also agree — a rolled table at an
     // untraded session has nothing to separate its two numbers.
     return noFillsAgree(i);
@@ -144,7 +159,11 @@ function observeReading(input) {
   if (i.mode === 'paper' || i.brokerId !== LIVE_BROKER) return { action: 'keep', record: null };
 
   const at = Number(i.at) || null;
-  const base = { sessionDate, capturedAt: at };
+  // `late` records that the figure arrived after the session had already traded — which
+  // is what a missed morning looks like once the retry finally succeeds. 11-23's was
+  // first readable at 15:25 with 22 fills already in. A hole that fills itself late is
+  // fine; a hole that fills itself late and pretends it was caught at the open is not.
+  const base = { sessionDate, capturedAt: at, late: Number(i.fillsInSession) > 0 };
 
   // AMP's own number, which is already net of the previous day's commissions. Number(null)
   // is 0, so the absent cases are refused by name before the conversion — the trap

@@ -186,3 +186,23 @@ export function fillsForTrade(trade, fills) {
   return (fills || []).filter(f => ids.has(f.orderId));
 }
 
+
+/**
+ * The Difference cell of a Past-days row: the gap, a tick, or why there is none.
+ *
+ * A tick is only ever shown for a day TVCM priced AND AMP has confirmed. Everything
+ * else says which of the two is missing, because "no difference" and "nothing to
+ * compare" look identical as a blank cell and mean entirely different things — which is
+ * the whole shape of the fault TVCM-48 found (TVCM-49).
+ */
+export function ledgerMark(row) {
+  const r = row || {};
+  switch (r.ledgerStatus) {
+    case 'ok':           return '✓';
+    case 'differs':      return fmtMoney(r.ledgerDifference);
+    case 'not-priced':   return 'not priced';
+    case 'awaiting-amp': return 'awaiting AMP';
+    case 'no-trading':   return 'no trading';
+    default:             return '';          // a day only the export holds
+  }
+}

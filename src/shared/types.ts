@@ -254,12 +254,57 @@ export interface SessionBoundary {
 /** One row of the past-days picker. */
 export interface SessionListItem {
   sessionDate:       string;
-  netPnl:            number;
-  grossPnl:          number;
-  fees:              number;
-  contractSides:     number;
-  tradeCount:        number;
-  openPositionAtEnd: number;
+  /** Null only for a ledger day TVCM refused to price — never a stand-in for zero. */
+  netPnl:            number | null;
+  grossPnl:          number | null;
+  fees:              number | null;
+  contractSides:     number | null;
+  tradeCount:        number | null;
+  openPositionAtEnd: number | null;
+  // --- the daily ledger's columns, absent for a day that only the export holds ---
+  /** AMP's own net for the day: opening(next) − opening(day). Null until AMP rolls. */
+  ampNet?:           number | null;
+  /** TVCM's net less AMP's. Null when either side has no figure. */
+  ledgerDifference?: number | null;
+  ledgerStatus?:     DailyLedgerStatus | null;
+  /** The sentence behind the status: "matches AMP to the cent", or the reason there is none. */
+  ledgerNote?:       string | null;
+  ledgerSource?:     string | null;
+}
+
+/** What is known about one day in the daily ledger. */
+export type DailyLedgerStatus = 'ok' | 'differs' | 'not-priced' | 'awaiting-amp' | 'no-trading';
+
+/**
+ * One completed session, written down at the roll and reconciled against AMP's own cash
+ * movement the next morning. Every money figure is null when `priced` is false: a figure
+ * nobody can stand behind is not stored as though it were one (TVCM-49).
+ */
+export interface DailyLedgerEntry {
+  sessionDate:         string;
+  /** True when the source saw this session from its FIRST row. */
+  priced:              boolean;
+  status:              DailyLedgerStatus;
+  /** Why there is no figure, when there is none. Null when priced. */
+  reason:              string | null;
+  grossPnl:            number | null;
+  fees:                number | null;
+  netPnl:              number | null;
+  contractSides:       number | null;
+  liquidatedContracts: number | null;
+  liquidationFee:      number | null;
+  openPositionAtEnd:   number | null;
+  tradeCount:          number | null;
+  savedAt:             number | null;
+  /** Where the figures came from: 'live-feed', 'csv', or a named back-fill. */
+  source:              string | null;
+  ampNet:              number | null;
+  ampFromSession:      string | null;
+  ampToSession:        string | null;
+  /** The sessions AMP's one cash movement covers, when it covers more than this day. */
+  ampSpans:            string[] | null;
+  difference:          number | null;
+  code:                string | null;
 }
 
 /** Everything the Order History window needs for one session. */
@@ -416,7 +461,7 @@ export interface MergedPnlState {
   feedState:          LiveFeedGate | null;
   feedReason:         string | null;
   switchHint:         string | null;
-  pastSessionsSource: 'csv' | null;
+  pastSessionsSource: 'ledger+csv' | 'csv' | null;
   errorCode:          string | null;
   errorMessage:       string | null;
   warn:               boolean;

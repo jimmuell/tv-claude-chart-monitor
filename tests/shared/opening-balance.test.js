@@ -436,3 +436,85 @@ test('nothing is solved while the opening balance is unknown', () => {
 test('the wait is explained in words Jim can act on', () => {
   assert.match(ob.REASONS.notRolled, /check back in the morning/);
 });
+
+// ── TVCM-49: a weekend cannot move AMP's balance, so an unchanged one is rolled ──
+//
+// 2026-11-23's opening balance was never recorded. TVCM-OB-NOT-ROLLED fired at Sun
+// 17:00:02 and the session was not seen again until Mon 15:25, by which time it still
+// refused — and would have refused forever, because the evidence it waits for could
+// never arrive.
+//
+// The roll guard's primary evidence is "AMP's figure has visibly MOVED". That is sound on
+// a weekday: an unchanged prev-day balance means AMP is still showing the previous
+// session's. It is exactly wrong across a weekend. Nothing traded on 2026-11-22, so
+// opening(11-23) IS opening(11-22) — 8,737.17, which the 23-NOV statement prints as
+// ACCOUNT CASH BALANCE. The figure was right all along; the guard refused to believe it
+// because it had not changed.
+//
+// So an unchanged figure is only evidence of "not rolled" when the previous session
+// ACTUALLY TRADED. When TVCM's own ledger says it did not, unchanged is what rolled looks
+// like, and the balance is recorded — late, with its capturedAt, and marked late.
+
+const WEEKEND = {
+  sessionDate: '2026-11-23', mode: 'live', brokerId: 'amp',
+  prevDayBalance: 8737.17, accountBalance: 8737.17,
+  previousSessionOpening: 8737.17, previousSessionTraded: false,
+  fillsInSession: 0, at: 1795469109597,
+};
+
+test('an unchanged balance after a session that did not trade IS the rolled figure', () => {
+  const d = ob.observeReading(WEEKEND);
+  assert.strictEqual(d.action, 'record');
+  assert.strictEqual(d.record.balance, 8737.17, "the 23-NOV statement's own cash balance");
+  assert.strictEqual(d.record.known, true);
+  assert.strictEqual(d.record.source, 'prev-day-balance');
+});
+
+test('an unchanged balance after a session that DID trade is still not rolled', () => {
+  // The weekday case this guard exists for (TVCM-43) must not be weakened.
+  const d = ob.observeReading({ ...WEEKEND, previousSessionTraded: true });
+  assert.strictEqual(d.action, 'unknown');
+  assert.strictEqual(d.code, ob.NOT_ROLLED_CODE);
+  assert.strictEqual(d.record.known, false);
+});
+
+test('not knowing whether the previous session traded keeps the old refusal', () => {
+  // Absent evidence must not be read as "it did not trade" — that would switch the
+  // guard off everywhere it has no ledger to consult.
+  for (const traded of [undefined, null]) {
+    const d = ob.observeReading({ ...WEEKEND, previousSessionTraded: traded });
+    assert.strictEqual(d.action, 'unknown', String(traded));
+    assert.strictEqual(d.code, ob.NOT_ROLLED_CODE);
+  }
+});
+
+test('a session that has already traded when the figure lands is marked late', () => {
+  // The 11-23 case as it really was: first readable at 15:25, hours of fills in.
+  const d = ob.observeReading({ ...WEEKEND, fillsInSession: 22 });
+  assert.strictEqual(d.action, 'record');
+  assert.strictEqual(d.record.balance, 8737.17);
+  assert.strictEqual(d.record.late, true, 'a late capture must say it was late');
+  assert.strictEqual(d.record.capturedAt, WEEKEND.at);
+});
+
+test('a morning caught in the morning is not marked late', () => {
+  const d = ob.observeReading(WEEKEND);
+  assert.strictEqual(d.record.late, false);
+});
+
+test('a refusal is never final — the next poll may do better', () => {
+  // The retry this whole fix rests on: a session already written down as unknown must
+  // still accept a balance later in the same session.
+  const refused = ob.observeReading({ ...WEEKEND, previousSessionTraded: true });
+  const later = ob.observeReading({ ...WEEKEND, existing: refused.record });
+  assert.strictEqual(later.action, 'record');
+  assert.strictEqual(later.record.balance, 8737.17);
+});
+
+test('hasRolled still answers for the evidence it has, one claim at a time', () => {
+  const base = { prevDayBalance: 100, accountBalance: 100, fillsInSession: 0 };
+  assert.strictEqual(ob.hasRolled({ ...base, previousSessionOpening: 100 }), false, 'unchanged, traded unknown');
+  assert.strictEqual(ob.hasRolled({ ...base, previousSessionOpening: 100, previousSessionTraded: false }), true);
+  assert.strictEqual(ob.hasRolled({ ...base, previousSessionOpening: 90 }), true, 'moved');
+  assert.strictEqual(ob.hasRolled(base), true, 'nothing to compare, and the pair agrees');
+});

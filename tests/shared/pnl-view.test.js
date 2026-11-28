@@ -338,3 +338,17 @@ test('a session that balances says nothing at all', () => {
   assert.strictEqual(v.carriedExplanation({ boundary: null }), null);
   assert.strictEqual(v.carriedExplanation(null), null);
 });
+
+// ── TVCM-49: the Past-days Difference cell ───────────────────────────────
+
+test('the difference cell distinguishes "agrees" from "nothing to compare"', () => {
+  assert.strictEqual(v.ledgerMark({ ledgerStatus: 'ok', ledgerDifference: 0 }), '✓');
+  assert.strictEqual(v.ledgerMark({ ledgerStatus: 'differs', ledgerDifference: -1.59 }), '-$1.59');
+  assert.strictEqual(v.ledgerMark({ ledgerStatus: 'not-priced' }), 'not priced');
+  assert.strictEqual(v.ledgerMark({ ledgerStatus: 'awaiting-amp' }), 'awaiting AMP');
+  assert.strictEqual(v.ledgerMark({ ledgerStatus: 'no-trading' }), 'no trading');
+  // A day only the export holds has no ledger opinion at all, and must not fake one.
+  assert.strictEqual(v.ledgerMark({ ledgerStatus: null }), '');
+  assert.strictEqual(v.ledgerMark({}), '');
+  assert.strictEqual(v.ledgerMark(null), '');
+});

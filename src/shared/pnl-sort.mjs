@@ -43,12 +43,16 @@ export const COLUMNS = {
     { key: 'status',   label: 'Status',       type: 'text',                   pick: (r) => r.status },
     { key: 'orderId',  label: 'Order ID',     type: 'text',                   pick: (r) => r.orderId },
   ],
+  // The last three are the daily ledger's: what TVCM says, what AMP's own cash says, and
+  // the gap. Blank for a day only the export holds (TVCM-49).
   days: [
     { key: 'session',  label: 'Session',      type: 'datetime', firstDir: 'desc', pick: (r) => r.sessionDate },
     { key: 'trades',   label: 'Trades',       type: 'number',   align: 'num', pick: (r) => r.tradeCount },
     { key: 'sides',    label: 'Contracts',    type: 'number',   align: 'num', pick: (r) => r.contractSides },
     { key: 'fees',     label: 'Fees',         type: 'money',    align: 'num', pick: (r) => r.fees },
-    { key: 'net',      label: 'Net',          type: 'money',    align: 'num', pick: (r) => r.netPnl },
+    { key: 'net',      label: 'TVCM net',     type: 'money',    align: 'num', pick: (r) => r.netPnl },
+    { key: 'amp',      label: 'AMP net',      type: 'money',    align: 'num', pick: (r) => r.ampNet },
+    { key: 'diff',     label: 'Difference',   type: 'money',    align: 'num', pick: (r) => r.ledgerDifference },
   ],
 };
 

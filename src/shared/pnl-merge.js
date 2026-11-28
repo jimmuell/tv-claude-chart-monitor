@@ -200,8 +200,16 @@ function mergePnl(input) {
     feedState:    feed ? feed.state : null,
     feedReason:   feed ? feed.reason : null,
     switchHint:   feed ? feed.switchHint || null : null,
-    /** Past days always come from the CSV, and never while paper mode is on. */
-    pastSessionsSource: csvAllowed ? 'csv' : null,
+    /**
+     * Where past days come from, and never anywhere while paper mode is on.
+     *
+     * It was 'csv' and hard-wired, which is the finding of TVCM-48: the feed priced
+     * 2026-11-19 to 11-25 internally, three of them to AMP's own gross to the cent, and
+     * this line discarded every one of them because the newest export ends 11-13. Since
+     * TVCM-49 the daily ledger owns any day it has written down and the export owns the
+     * rest, so the source is the pair rather than either alone.
+     */
+    pastSessionsSource: csvAllowed ? 'ledger+csv' : null,
     errorCode:    problem ? problem.code : null,
     errorMessage: problem ? problem.message || null : null,
     warn:         !!(disagreement || modeMismatch || lastKnown || (feed && feed.warn)),

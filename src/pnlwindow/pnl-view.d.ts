@@ -10,8 +10,12 @@ declare module '*/pnl-view.mjs' {
     avgEntry: string; avgExit: string; fees: string; net: string;
     tone: string; isOpen: boolean; crosses: boolean;
   }
-  export function fmtMoney(value: number, opts?: { signed?: boolean }): string;
-  export function moneyClass(value: number): string;
+  // Null is accepted and reads as zero: a ledger day TVCM refused to price has no
+  // figure, and the caller decides whether to render the blank or the reason.
+  export function fmtMoney(value: number | null | undefined, opts?: { signed?: boolean }): string;
+  export function moneyClass(value: number | null | undefined): string;
+  /** The Past-days Difference cell: a tick, the gap, or why there is nothing to compare. */
+  export function ledgerMark(row: unknown): string;
   export function fmtClock(fillTime: string | null | undefined): string;
   export function fmtStamp(fillTime: string | null | undefined): string;
   export function fmtDayStamp(fillTime: string | null | undefined): string;

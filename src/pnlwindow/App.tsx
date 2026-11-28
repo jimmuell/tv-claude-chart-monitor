@@ -262,11 +262,22 @@ const PastDays: React.FC<{
                      onChange={(e) => onTick(s.sessionDate, e.target.checked)}
                      title="Combine this day with the others ticked" />
             </td>
-            <td>{s.sessionDate}{s.openPositionAtEnd !== 0 && <span className="tag cross">carried {s.openPositionAtEnd > 0 ? '+' : ''}{s.openPositionAtEnd}</span>}</td>
-            <td className="num">{s.tradeCount}</td>
-            <td className="num dim">{s.contractSides}</td>
-            <td className="num dim">{view.fmtMoney(s.fees, { signed: false })}</td>
-            <td className={`num strong ${view.moneyClass(s.netPnl)}`}>{view.fmtMoney(s.netPnl)}</td>
+            <td>{s.sessionDate}{!!s.openPositionAtEnd && <span className="tag cross">carried {s.openPositionAtEnd > 0 ? '+' : ''}{s.openPositionAtEnd}</span>}</td>
+            <td className="num">{s.tradeCount ?? '—'}</td>
+            <td className="num dim">{s.contractSides ?? '—'}</td>
+            <td className="num dim">{s.fees == null ? '—' : view.fmtMoney(s.fees, { signed: false })}</td>
+            {/* TVCM's own figure, or — when the ledger refused to price the day — the
+                reason it refused, which is the honest answer and the one TVCM-48 found
+                missing. Hovering any ledger day gives the whole sentence. */}
+            <td className={`num strong ${view.moneyClass(s.netPnl)}`} title={s.ledgerNote ?? undefined}>
+              {s.netPnl == null ? <span className="dim">not priced</span> : view.fmtMoney(s.netPnl)}
+            </td>
+            <td className={`num ${view.moneyClass(s.ampNet)}`} title={s.ledgerNote ?? undefined}>
+              {s.ampNet == null ? <span className="dim">—</span> : view.fmtMoney(s.ampNet)}
+            </td>
+            <td className="num" title={s.ledgerNote ?? undefined}>
+              {view.ledgerMark(s)}
+            </td>
           </tr>
         ))}
       </tbody>

@@ -22,10 +22,21 @@ export class OpeningBalanceStore {
   /** Conditions already reported, so a repeating one is not logged every five seconds. */
   private said = new Set<string>();
   private log: (line: string) => void;
+  /**
+   * Whether a past session actually traded, from TVCM's own ledger.
+   *
+   * The roll guard needs it: an unchanged prev-day balance only proves AMP has not rolled
+   * when the previous session MOVED the cash. Across a weekend it cannot have, and on
+   * 2026-11-23 the guard therefore refused a correct figure forever (TVCM-49). Null means
+   * "not known", which keeps the refusal rather than switching the guard off.
+   */
+  private sessionTraded: (mode: 'live' | 'paper', sessionDate: string) => boolean | null;
 
-  constructor(userDataDir: string, log?: (line: string) => void) {
+  constructor(userDataDir: string, log?: (line: string) => void,
+              sessionTraded?: (mode: 'live' | 'paper', sessionDate: string) => boolean | null) {
     this.dir = userDataDir;
     this.log = log ?? ((l) => console.log(l));
+    this.sessionTraded = sessionTraded ?? (() => null);
   }
 
   /** One file per mode, named so it is obvious which account it describes. */
@@ -74,12 +85,16 @@ export class OpeningBalanceStore {
     const mode = (info.mode === 'paper' ? 'paper' : 'live') as 'live' | 'paper';
     const sessionDate = String(info.sessionDate || '');
     if (!sessionDate) return null;
+    const previous = this.previousKnown(mode, sessionDate);
     const decision = openingBalance.observeReading({
       ...info,
       existing: this.get(mode, sessionDate),
       // The primary roll evidence: AMP still reporting the PREVIOUS session's opening
       // means it has not rolled, whatever the time and however much has traded (TVCM-46).
-      previousSessionOpening: this.previousOpening(mode, sessionDate),
+      previousSessionOpening: previous ? Number(previous.balance) : null,
+      // ...unless that session never traded, in which case unchanged is what rolled looks
+      // like. Null when unknown, which leaves the refusal in place (TVCM-49).
+      previousSessionTraded: previous ? this.sessionTraded(mode, previous.sessionDate) : null,
     });
     if (decision.action === 'keep') return null;
     const rows = { ...this.all(mode), [sessionDate]: decision.record };
@@ -108,10 +123,25 @@ export class OpeningBalanceStore {
    * figure AMP is still showing until it rolls. Null when there is no such record.
    */
   previousOpening(mode: 'live' | 'paper', sessionDate: string): number | null {
+    const rec = this.previousKnown(mode, sessionDate);
+    return rec ? Number(rec.balance) : null;
+  }
+
+  /** The same record rather than just its number, so its session date is available too. */
+  private previousKnown(mode: 'live' | 'paper', sessionDate: string): OpeningBalanceRecord | null {
     const earlier = Object.values(this.all(mode))
       .filter(r => r && r.known && r.sessionDate < sessionDate && Number.isFinite(Number(r.balance)))
       .sort((a, b) => (a.sessionDate < b.sessionDate ? 1 : -1));
-    return earlier.length > 0 ? Number(earlier[0].balance) : null;
+    return earlier.length > 0 ? earlier[0] : null;
+  }
+
+  /** Every known opening balance for a mode as a plain map, for the AMP-net formula. */
+  balances(mode: 'live' | 'paper'): Record<string, number | null> {
+    const out: Record<string, number | null> = {};
+    for (const r of Object.values(this.all(mode))) {
+      out[r.sessionDate] = r && r.known && Number.isFinite(Number(r.balance)) ? Number(r.balance) : null;
+    }
+    return out;
   }
 
   /** Says a repeating condition once, so a 5-second poll cannot flood the log. */

@@ -12,6 +12,7 @@ import { OrderImportWatcher } from './order-import';
 import { LiveFeedReader } from './live-feed-reader';
 import { CorrectionsStore } from './corrections-store';
 import { OpeningBalanceStore } from './opening-balance-store';
+import { DailyLedgerStore } from './daily-ledger-store';
 import { currentSessionDate } from './session-clock-bridge';
 import { sharedModule } from './shared-require';
 import type { FeeConfig } from './fee-calculator';
@@ -133,6 +134,7 @@ let orderImport:     OrderImportWatcher | null = null;
 let liveFeed:        LiveFeedReader | null = null;
 let correctionsStore: CorrectionsStore | null = null;
 let openingStore:     OpeningBalanceStore | null = null;
+let ledgerStore:      DailyLedgerStore | null = null;
 let pnlWindow:       BrowserWindow | null = null;
 let trayTitleTimer:  ReturnType<typeof setInterval> | null = null;
 let tradeStore:      TradeStore     | null = null;
@@ -752,6 +754,70 @@ function correctionsWithReview(): unknown[] {
   });
 }
 
+const dailyLedger = sharedModule('daily-ledger.js') as {
+  STATUS: Record<string, string>;
+  DIFFERS_CODE: string;
+  OUT_OF_WINDOW_REASON: string;
+  ampNetFor: (openings: unknown, sessionDate: string) => Record<string, unknown>;
+  entryText: (e: unknown) => string;
+};
+
+/**
+ * Whether a past session traded, as far as TVCM knows. The ledger first, because it is
+ * the only record that survives the feed's window; then the export. Null — not false —
+ * when neither has an answer, because "I do not know" must not be read as "it did not".
+ */
+function sessionTraded(mode: 'live' | 'paper', sessionDate: string): boolean | null {
+  const entry = ledgerStore?.get(mode, sessionDate) ?? null;
+  if (entry) return (entry.contractSides ?? 0) > 0;
+  const exported = (mode === 'paper' ? [] : orderImport?.listSessions() ?? [])
+    .find(s => s.sessionDate === sessionDate);
+  if (exported) return (exported.contractSides ?? 0) > 0;
+  return null;
+}
+
+/**
+ * Writes down every COMPLETED session the feed can still see, and re-reconciles the
+ * whole ledger against the opening balances now on record.
+ *
+ * Called on every feed reading. That sounds wasteful and is not: the store writes at most
+ * once per session and the reconciliation is a few dozen subtractions, while the
+ * alternative — a timer at 17:00 — misses the session whenever TVCM was not running at
+ * 17:00, which is exactly how 2026-11-23's morning was lost. Running on every reading is
+ * also what records a MISSED morning the moment it finally lands.
+ */
+function maintainLedger(): void {
+  if (!ledgerStore || !liveFeed) return;
+  const mode = paperMode() ? 'paper' : 'live';
+  if (liveFeed.getMode() !== mode) return;        // never let paper write a live ledger
+  const now = Date.now();
+  const today = currentSessionDate(new Date(now));
+
+  // A session the feed holds and that has ENDED. Today's is still moving, so it is not
+  // written down: a ledger entry is a final figure or it is nothing.
+  for (const s of liveFeed.listSessions()) {
+    if (s.sessionDate >= today) continue;
+    ledgerStore.record(mode, {
+      sessionDate: s.sessionDate,
+      session: s,
+      pricedFromFirstRow: liveFeed.coversSessionFromStart(s.sessionDate),
+      reason: dailyLedger.OUT_OF_WINDOW_REASON,
+      savedAt: now,
+      source: `live-feed:${mode}`,
+    });
+  }
+  // And the sessions the window refused outright — recorded as unpriced rather than
+  // left absent, because an absent day looks exactly like a day nobody checked.
+  for (const date of liveFeed.outOfWindowSessions()) {
+    if (date >= today) continue;
+    ledgerStore.record(mode, {
+      sessionDate: date, session: { contractSides: 1 }, pricedFromFirstRow: false,
+      reason: dailyLedger.OUT_OF_WINDOW_REASON, savedAt: now, source: `live-feed:${mode}`,
+    });
+  }
+  if (openingStore) ledgerStore.reconcileAll(mode, openingStore.balances(mode));
+}
+
 /**
  * The broker's realized gross, but only when the session's opening balance is settled.
  *
@@ -829,11 +895,15 @@ function displayState(): OrderImportState {
 function sessionList(): import('../shared/types').SessionListItem[] {
   const feedList = liveFeed?.listSessions() ?? [];
   if (paperMode()) return feedList;
-  const csvList = orderImport?.listSessions() ?? [];
+  // Past days: the daily ledger wherever it has a day, the export for the rest. Until
+  // TVCM-49 this was the export alone, which ends 2026-11-13 — so the feed priced
+  // 11-19 to 11-25 internally and every one of them was discarded here (TVCM-48 §2.1).
+  const pastDays = ledgerStore?.dayList('live', orderImport?.listSessions() ?? [])
+    ?? orderImport?.listSessions() ?? [];
   const today = currentMergedState().currentSession;
-  const haveToday = csvList.some(s => s.sessionDate === today);
+  const havePast = pastDays.some(s => s.sessionDate === today);
   const feedToday = feedList.find(s => s.sessionDate === today);
-  return (!haveToday && feedToday) ? [feedToday, ...csvList] : csvList;
+  return (!havePast && feedToday) ? [feedToday, ...pastDays] : pastDays;
 }
 
 /** One session's detail, from whichever source actually holds that session. */
@@ -848,8 +918,30 @@ function sessionDetail(sessionDate: string): import('../shared/types').SessionDe
   if (paperMode()) {
     return { sessionDate, session: null, trades: [], fills: [], boundary: null };
   }
-  return orderImport?.getSessionDetail(sessionDate)
-      ?? { sessionDate, session: null, trades: [], fills: [], boundary: null };
+  const exported = orderImport?.getSessionDetail(sessionDate);
+  if (exported && exported.session) return exported;
+  // A ledger day the export never had. The headline survives; the trades and fills do
+  // not, because the rows themselves left TradingView's window and the ledger stores
+  // totals, not rows. Showing the total with no rows beats showing nothing at all.
+  const entry = ledgerStore?.get('live', sessionDate) ?? null;
+  if (entry && entry.priced) {
+    return {
+      sessionDate,
+      session: {
+        sessionDate,
+        fillCount: 0, buys: 0, sells: 0, avgBuy: null, avgSell: null,
+        grossPnl:      Number(entry.grossPnl ?? 0),
+        contractSides: Number(entry.contractSides ?? 0),
+        roundTrips:    Math.round(Number(entry.contractSides ?? 0) / 2),
+        fees:          Number(entry.fees ?? 0),
+        netPnl:        Number(entry.netPnl ?? 0),
+        openPositionAtStart: 0,
+        openPositionAtEnd:   Number(entry.openPositionAtEnd ?? 0),
+      },
+      trades: [], fills: [], boundary: null,
+    };
+  }
+  return exported ?? { sessionDate, session: null, trades: [], fills: [], boundary: null };
 }
 
 /** Repaints the tray and pushes the merged view to both windows. */
@@ -1135,7 +1227,12 @@ app.on('ready', () => {
   // Order-history import: the source of truth for session P&L and fees.
   const importSettings = getSettings();
   correctionsStore = new CorrectionsStore(app.getPath('userData'));
-  openingStore     = new OpeningBalanceStore(app.getPath('userData'));
+  ledgerStore      = new DailyLedgerStore(app.getPath('userData'));
+  // The ledger answers "did that session trade?" for the opening balance's roll guard.
+  // Across a weekend an unchanged balance is the ROLLED one, and until TVCM-49 the guard
+  // read unchanged as "not rolled" and refused 2026-11-23's correct figure forever.
+  openingStore     = new OpeningBalanceStore(app.getPath('userData'), undefined,
+    (mode, sessionDate) => sessionTraded(mode, sessionDate));
   orderImport = new OrderImportWatcher({
     // The env override exists so the watcher can be pointed at a scratch folder
     // for testing without editing the real settings file.
@@ -1161,7 +1258,7 @@ app.on('ready', () => {
     corrections: () => correctionsStore?.list(paperMode() ? 'paper' : 'live') ?? [],
     brokerGross: (payload) => brokerGrossForSolve(payload),
     // Every poll is offered for the session's opening balance; at most one is recorded.
-    onReading: (info) => { openingStore?.observe(info); },
+    onReading: (info) => { openingStore?.observe(info); maintainLedger(); },
     statePath:      liveFeedStatePath(feedMode),
     onChange:       () => publishPnl(),
   });
