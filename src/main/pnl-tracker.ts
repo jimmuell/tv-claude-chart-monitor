@@ -342,7 +342,8 @@ export class PnlTracker {
         const contractSides = contractSidesFromRoundTrips(this.tradeCount);
         const fees: FeeBreakdown = getSettings().subtractCommissions
           ? calculateFees(contractSides, cfg)
-          : { perContractRate: 0, contractCount: contractSides, variableFees: 0, dailyFixed: 0, totalFees: 0 };
+          : { perContractRate: 0, contractCount: contractSides, variableFees: 0,
+              liquidatedContracts: 0, liquidationFees: 0, dailyFixed: 0, totalFees: 0 };
         const netPnl = gross - fees.totalFees;
 
         snap = {

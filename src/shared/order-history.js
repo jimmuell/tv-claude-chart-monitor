@@ -31,7 +31,29 @@ const MES_POINT_VALUE = 5.0;
  * $ per contract per side. Mirrors DEFAULT_FEE_CONFIG.perContractSideFee in
  * src/main/fee-calculator.ts; a test asserts the two have not drifted apart.
  */
-const DEFAULT_PER_CONTRACT_SIDE_FEE = 0.60;
+const DEFAULT_PER_CONTRACT_SIDE_FEE = 0.59;
+
+/**
+ * $ per contract AMP closes ITSELF at the cutoff. Mirrors
+ * DEFAULT_FEE_CONFIG.liquidationPerContract in src/main/fee-calculator.ts; a test asserts
+ * the two have not drifted apart.
+ */
+const DEFAULT_LIQUIDATION_PER_CONTRACT = 2.50;
+
+/**
+ * The window in which a reducing fill is AMP flattening rather than Jim closing out,
+ * as Chicago wall-clock minutes past midnight: 15:55 inclusive to 16:00 exclusive.
+ *
+ * This is a HEURISTIC and the only one in the fee model. AMP's order rows carry no
+ * liquidation flag — TVCM-49 looked, and `orders()` / `ordersHistory()` expose nothing
+ * that marks one — so the evidence is the time plus the direction. Both known cases sit
+ * inside it: 2026-11-20 at 15:55:02 (2 contracts, $5.00) and 2026-11-23 at 15:55:03
+ * (1 contract, $2.50, the only one the statement itemises). If AMP ever flattens at a
+ * different time the charge will be missed, which is why it is reported as its own line
+ * rather than folded silently into the fee total.
+ */
+const LIQUIDATION_WINDOW_START_MINUTE = 15 * 60 + 55;
+const LIQUIDATION_WINDOW_END_MINUTE   = 16 * 60;
 
 /** The hour (America/Chicago) at which one trading session ends and the next begins. */
 const SESSION_ROLLOVER_HOUR = 17;
@@ -373,6 +395,12 @@ function finaliseTrade(t, rate) {
  *
  * Whatever is left after both is pure per-trade cent rounding, reported separately so a
  * two-cent rounding artefact is never mistaken for a boundary effect.
+ *
+ * AMP's liquidation fee sits outside this comparison entirely. It is charged on the
+ * SESSION — no trade carries it, because AMP bills it for flattening the book rather
+ * than for a fill — so the deltas below are measured against the session's VARIABLE
+ * fees and the liquidation is reported on its own line. Folding it into feesDelta would
+ * make every liquidated day read as a $2.50 unexplained gap (TVCM-49).
  */
 function reconcileTrades(session, trades, rate) {
   const S = session.sessionDate;
@@ -394,9 +422,13 @@ function reconcileTrades(session, trades, rate) {
   const outboundGross  = toCents(outboundTrades.reduce((x, t) => x + ((t.gross ?? 0) - (t.grossBySession[S] || 0)), 0));
   const outboundSides  = outboundTrades.reduce((x, t) => x + (t.contractSides - (t.sidesBySession[S] || 0)), 0);
 
+  const liquidationFee = session.liquidationFee || 0;
+  const sessionVariableFees = toCents(session.fees - liquidationFee);
+  const sessionVariableNet  = toCents(session.grossPnl - sessionVariableFees);
+
   const grossDelta = toCents(tradesGross - session.grossPnl);
-  const feesDelta  = toCents(tradesFees - session.fees);
-  const netDelta   = toCents(tradesNet - session.netPnl);
+  const feesDelta  = toCents(tradesFees - sessionVariableFees);
+  const netDelta   = toCents(tradesNet - sessionVariableNet);
 
   // Everything the boundary does not explain is per-trade rounding.
   const boundaryGross = toCents(outboundGross - inboundGross);
@@ -411,6 +443,8 @@ function reconcileTrades(session, trades, rate) {
     sessionGross: session.grossPnl,
     sessionFees:  session.fees,
     sessionNet:   session.netPnl,
+    /** The part of sessionFees no trade carries: AMP's charge for flattening the book. */
+    sessionLiquidationFee: liquidationFee,
     tradesGross, tradesFees, tradesNet,
     grossDelta, feesDelta, netDelta,
 
@@ -436,6 +470,33 @@ function reconcileTrades(session, trades, rate) {
       ? null
       : 'TVCM-OH-TRADE-UNEXPLAINED',
   };
+}
+
+/** Chicago wall-clock minutes past midnight from a "YYYY-MM-DD HH:MM:SS" stamp. */
+function stampMinutes(fillTime) {
+  const m = /^\d{4}-\d{2}-\d{2}[ T](\d{2}):(\d{2})/.exec(String(fillTime || ''));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** True when a fill's stamp falls inside AMP's 15:55-16:00 CT flattening window. */
+function inLiquidationWindow(fillTime) {
+  const mins = stampMinutes(fillTime);
+  if (mins === null) return false;
+  return mins >= LIQUIDATION_WINDOW_START_MINUTE && mins < LIQUIDATION_WINDOW_END_MINUTE;
+}
+
+/**
+ * How many contracts a fill CLOSED, given the position held just before it.
+ *
+ * Only the closing part counts: a 15:55 buy of 5 against a short 3 closes three
+ * contracts and opens two the other way, and AMP bills for the three. A fill that opens
+ * or grows exposure closes nothing.
+ */
+function contractsClosedBy(fill, positionBefore) {
+  const signed = (fill.side === 'Buy' ? 1 : -1) * Number(fill.qty || 0);
+  if (signed === 0 || positionBefore === 0) return 0;
+  if (Math.sign(signed) === Math.sign(positionBefore)) return 0;
+  return Math.min(Math.abs(signed), Math.abs(positionBefore));
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
@@ -481,6 +542,8 @@ function analyseFills(inputFills, options) {
   const opts = options || {};
   const pointValue = opts.pointValue == null ? MES_POINT_VALUE : opts.pointValue;
   const rate = opts.perContractSideFee == null ? DEFAULT_PER_CONTRACT_SIDE_FEE : opts.perContractSideFee;
+  const liqRate = opts.liquidationPerContract == null
+    ? DEFAULT_LIQUIDATION_PER_CONTRACT : opts.liquidationPerContract;
   const skipped = opts.skipped || [];
   const errors = opts.errors || [];
 
@@ -503,17 +566,30 @@ function analyseFills(inputFills, options) {
     a.fillCount++;
   }
 
-  // End-of-session position: the running total after that session's last fill.
+  // End-of-session position: the running total after that session's last fill. The same
+  // walk counts the contracts AMP closed itself, because that needs the position held
+  // just BEFORE each fill and this is the only place it is known.
   const positionAfter = new Map();
+  const liquidated = new Map();
   let running = 0;
-  for (const f of fills) { running += (f.side === 'Buy' ? 1 : -1) * f.qty; positionAfter.set(f.sessionDate, running); }
+  for (const f of fills) {
+    if (inLiquidationWindow(f.fillTime)) {
+      const closed = contractsClosedBy(f, running);
+      if (closed > 0) liquidated.set(f.sessionDate, (liquidated.get(f.sessionDate) || 0) + closed);
+    }
+    running += (f.side === 'Buy' ? 1 : -1) * f.qty;
+    positionAfter.set(f.sessionDate, running);
+  }
 
   const trades = ledger.trades.map(t => finaliseTrade(t, rate));
 
   const sessions = Array.from(agg.keys()).sort().map(sessionDate => {
     const a = agg.get(sessionDate);
     const contractSides = a.buys + a.sells;
-    const fees = toCents(contractSides * rate);
+    const liquidatedContracts = liquidated.get(sessionDate) || 0;
+    const liquidationFee = toCents(liquidatedContracts * liqRate);
+    const variableFees = toCents(contractSides * rate);
+    const fees = toCents(variableFees + liquidationFee);
     const grossPnl = toCents(ledger.realizedBySession.get(sessionDate) || 0);
     const openPositionAtEnd = positionAfter.get(sessionDate);
     return {
@@ -525,6 +601,10 @@ function analyseFills(inputFills, options) {
       avgSell:               a.sells > 0 ? a.sellNotional / a.sells : null,
       grossPnl,
       contractSides,
+      /** Contracts AMP closed itself at the 15:55 CT cutoff, and what it billed for them. */
+      liquidatedContracts,
+      liquidationFee,
+      variableFees,
       fees,
       netPnl:                toCents(grossPnl - fees),
       openPositionAtStart:   ledger.positionAtSessionStart.get(sessionDate),
@@ -569,6 +649,9 @@ function sessionSummary(result, sessionDate) {
 module.exports = {
   MES_POINT_VALUE,
   DEFAULT_PER_CONTRACT_SIDE_FEE,
+  DEFAULT_LIQUIDATION_PER_CONTRACT,
+  LIQUIDATION_WINDOW_START_MINUTE, LIQUIDATION_WINDOW_END_MINUTE,
+  inLiquidationWindow, contractsClosedBy,
   SESSION_ROLLOVER_HOUR,
   REQUIRED_COLUMNS,
   splitCsvLine,

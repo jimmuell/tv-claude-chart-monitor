@@ -44,8 +44,8 @@ test('a simple long is one trade with entry, exit and net', () => {
   assert.strictEqual(t.maxPositionSize, 2);
   assert.strictEqual(t.contractSides, 4);
   assert.strictEqual(t.gross, 100);      // 10 pts x 2 x $5
-  assert.strictEqual(t.fees, 2.40);      // 4 sides x $0.60
-  assert.strictEqual(t.net, 97.60);
+  assert.strictEqual(t.fees, 2.36);      // 4 sides x $0.59
+  assert.strictEqual(t.net, 97.64);
   assert.deepStrictEqual(t.orderIds, ['A', 'B']);
   assert.strictEqual(t.crossesBoundary, false);
 });
@@ -62,8 +62,8 @@ test('a simple short profits when covered lower and is marked short', () => {
   assert.strictEqual(t.avgExit, 7040);
   assert.strictEqual(t.gross, 150);      // 10 pts x 3 x $5
   assert.strictEqual(t.contractSides, 6);
-  assert.strictEqual(t.fees, 3.60);
-  assert.strictEqual(t.net, 146.40);
+  assert.strictEqual(t.fees, 3.54);     // 6 sides x $0.59
+  assert.strictEqual(t.net, 146.46);
 });
 
 // ── Scale-in ──────────────────────────────────────────────────────────────
@@ -81,8 +81,8 @@ test('a scale-in stays one trade and averages the entry', () => {
   assert.strictEqual(t.maxPositionSize, 4);
   assert.strictEqual(t.contractSides, 8);
   assert.strictEqual(t.gross, 300);      // (30 x1 + 10 x3) pts x $5
-  assert.strictEqual(t.fees, 4.80);
-  assert.strictEqual(t.net, 295.20);
+  assert.strictEqual(t.fees, 4.72);     // 8 sides x $0.59
+  assert.strictEqual(t.net, 295.28);
   assert.deepStrictEqual(t.orderIds, ['A', 'B', 'C']);
 });
 
@@ -102,7 +102,7 @@ test('partial exits stay one trade until the position is flat', () => {
   assert.strictEqual(t.maxPositionSize, 4);
   assert.strictEqual(t.contractSides, 8);
   assert.strictEqual(t.gross, 200);      // (10 + 20+20 + -10) pts x $5
-  assert.strictEqual(t.net, 195.20);
+  assert.strictEqual(t.net, 195.28);
   assert.deepStrictEqual(t.orderIds, ['A', 'B', 'C', 'D']);
 });
 
@@ -235,7 +235,7 @@ test('a trade still open at the end is returned OPEN with nothing guessed', () =
   assert.strictEqual(t.entryQty, 3);
   assert.strictEqual(t.exitQty, 1);
   assert.strictEqual(t.maxPositionSize, 3);
-  assert.strictEqual(t.fees, 2.40, 'fees on sides already filled are a cost, not a forecast');
+  assert.strictEqual(t.fees, 2.36, 'fees on sides already filled are a cost, not a forecast');
   assert.strictEqual(t.crossesBoundary, false);
 });
 

@@ -27,7 +27,12 @@ const DEFAULTS: AppSettings = {
   apiKeyOverride:        '',
   // Renamed from feePerContract (which meant $/round-trip) so a stale settings.json
   // cannot silently keep charging the old 1.24 against the new per-side model.
-  feePerContractSide:    0.60,
+  // 0.59 since TVCM-49: statement-proven on 23-NOV-26 component by component, and the
+  // rate three independent days reconcile to the cent at. It was 0.60 until 11-18.
+  feePerContractSide:    0.59,
+  // $ per contract AMP closes itself at the 15:55 CT cutoff — one $2.50 charge per
+  // contract liquidated, not per day and not per order (TVCM-49).
+  feeLiquidationPerContract: 2.50,
   feeLiquidationDaily:   0,
   feeDataMonthly:        0,
   feeTradingDays:        21,

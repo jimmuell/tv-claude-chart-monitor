@@ -131,8 +131,8 @@ test('a new export is imported and its session becomes the state', async () => {
   assert.strictEqual(s.session.grossPnl, 50);        // 10 pts x 1 x $5
   assert.strictEqual(s.session.contractSides, 2);
   assert.strictEqual(s.session.roundTrips, 1);
-  assert.strictEqual(s.session.fees, 1.20);
-  assert.strictEqual(s.session.netPnl, 48.80);
+  assert.strictEqual(s.session.fees, 1.18);
+  assert.strictEqual(s.session.netPnl, 48.82);
   assert.strictEqual(s.fileName, 'amp-order-history-all-1.csv');
   assert.strictEqual(s.errorCode, null);
   assert.ok(s.importedAt > 0);
@@ -384,8 +384,8 @@ test('listSessions returns every session newest first, with its trade count', as
   const list = w.listSessions();
   assert.deepStrictEqual(list.map(s => s.sessionDate), ['2026-11-12', '2026-11-11'], 'newest first');
   assert.strictEqual(list[0].tradeCount, 1);
-  assert.strictEqual(list[0].netPnl, 197.60);   // 200 gross - 2.40 fees
-  assert.strictEqual(list[1].netPnl, 48.80);    //  50 gross - 1.20 fees
+  assert.strictEqual(list[0].netPnl, 197.64);   // 200 gross - 2.36 fees
+  assert.strictEqual(list[1].netPnl, 48.82);    //  50 gross - 1.18 fees
   assert.strictEqual(list[0].contractSides, 4);
 });
 
@@ -402,7 +402,7 @@ test('getSessionDetail returns that session only — headline, trades and fills'
 
   const d = w.getSessionDetail('2026-11-12');
   assert.strictEqual(d.sessionDate, '2026-11-12');
-  assert.strictEqual(d.session.netPnl, 197.60);
+  assert.strictEqual(d.session.netPnl, 197.64);
   assert.strictEqual(d.trades.length, 1);
   assert.strictEqual(d.trades[0].direction, 'short');
   assert.strictEqual(d.fills.length, 2, 'only this session\'s fills');
@@ -485,7 +485,7 @@ test('a newer paper export is ignored and cannot displace the live numbers', asy
   assert.strictEqual((await settle(w)).action, 'imported');
   const before = w.getState();
   const titleBefore = trayTitle(before, { now: before.importedAt });
-  assert.strictEqual(titleBefore, '+$48.80');
+  assert.strictEqual(titleBefore, '+$48.82');
 
   // A paper export lands LATER, with a wildly different outcome.
   write(folder, 'paper-order-history-2026-11-12.csv', sessionCsv(400), t0 + 30_000);
@@ -495,7 +495,7 @@ test('a newer paper export is ignored and cannot displace the live numbers', asy
 
   const after = w.getState();
   assert.strictEqual(after.fileName, 'amp-order-history-all-live.csv');
-  assert.strictEqual(after.session.netPnl, 48.80, 'paper P&L replaced the live numbers');
+  assert.strictEqual(after.session.netPnl, 48.82, 'paper P&L replaced the live numbers');
   assert.strictEqual(trayTitle(after, { now: after.importedAt }), titleBefore,
     'the menu-bar number moved because of a paper export');
   assert.strictEqual(after.errorCode, null, 'an ignored file is not an import failure');
@@ -511,14 +511,14 @@ test('a newer live export IS imported, over an older live one', async () => {
 
   write(folder, 'amp-order-history-all-1.csv', sessionCsv(10), t0);
   await settle(w);
-  assert.strictEqual(w.getState().session.netPnl, 48.80);
+  assert.strictEqual(w.getState().session.netPnl, 48.82);
 
   write(folder, 'amp-order-history-all-2.csv', sessionCsv(30), t0 + 30_000);
   assert.strictEqual((await settle(w)).action, 'imported');
   const s = w.getState();
   assert.strictEqual(s.fileName, 'amp-order-history-all-2.csv');
   assert.strictEqual(s.session.grossPnl, 150);
-  assert.strictEqual(trayTitle(s, { now: s.importedAt }), '+$148.80');
+  assert.strictEqual(trayTitle(s, { now: s.importedAt }), '+$148.82');
 });
 
 test('a folder holding only non-live exports imports nothing at all', async () => {

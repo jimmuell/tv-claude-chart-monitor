@@ -305,6 +305,18 @@ const SettingsPanel: React.FC = () => {
           />
         </div>
         <div className="settings-row">
+          <span className="settings-label">Liquidation / contract</span>
+          <input
+            type="number"
+            className="settings-input settings-input-sm"
+            value={settings.feeLiquidationPerContract}
+            step={0.01}
+            min={0}
+            title="What AMP bills for each contract it closes itself at the 15:55 CT cutoff"
+            onChange={e => { const v = parseFloat(e.target.value); if (!isNaN(v)) update({ feeLiquidationPerContract: v }); }}
+          />
+        </div>
+        <div className="settings-row">
           <span className="settings-label">Liquidation / day</span>
           <input
             type="number"

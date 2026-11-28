@@ -137,8 +137,8 @@ test('a short-first round trip profits when it is covered lower', () => {
   const s = sessionSummary(r, '2026-11-12');
   assert.strictEqual(s.grossPnl, 100); // 10 pts x 2 x $5
   assert.strictEqual(s.contractSides, 4);
-  assert.strictEqual(s.fees, 2.40);
-  assert.strictEqual(s.netPnl, 97.60);
+  assert.strictEqual(s.fees, 2.36);          // 4 sides x 0.59
+  assert.strictEqual(s.netPnl, 97.64);
   assert.strictEqual(s.openPositionAtEnd, 0);
 });
 
@@ -174,16 +174,16 @@ test('one fill can close several lots and still flip the position', () => {
 });
 
 // ── Fees and totals ───────────────────────────────────────────────────────
-test('fees are contract-sides x $0.60, and net is gross minus fees', () => {
+test('fees are contract-sides x $0.59, and net is gross minus fees', () => {
   const r = one([
     row({ side: 'Buy',  qty: 5, price: 7000, time: '2026-11-12 09:00:00', id: 'A' }),
     row({ side: 'Sell', qty: 5, price: 7001, time: '2026-11-12 09:30:00', id: 'B' }),
   ]);
   const s = sessionSummary(r, '2026-11-12');
   assert.strictEqual(s.contractSides, 10);
-  assert.strictEqual(s.fees, 6.00);
+  assert.strictEqual(s.fees, 5.90);
   assert.strictEqual(s.grossPnl, 25);
-  assert.strictEqual(s.netPnl, 19.00);
+  assert.strictEqual(s.netPnl, 19.10);
 });
 
 test('the fee rate is overridable without touching the module', () => {
@@ -280,4 +280,106 @@ test('CRLF line endings parse the same as LF', () => {
   assert.deepStrictEqual(oh.splitCsvLines('a\r\nb\r\nc'), ['a', 'b', 'c']);
   assert.deepStrictEqual(oh.splitCsvLines('a\nb\n'), ['a', 'b']);
   assert.deepStrictEqual(oh.splitCsvLines('a\rb'), ['a', 'b']);
+});
+
+// ── TVCM-49: AMP's own close at the 15:55 CT cutoff ───────────────────────
+//
+// AMP flattens what is left open shortly before 16:00 CT and bills $2.50 for every
+// contract it closes. TVCM-48 proved one contract on 2026-11-23 from the statement
+// itself (LIQUIDATION FEE 2.50 against a single 15:55:03 buy) and two on 2026-11-20,
+// where 687 sides at 0.59 plus 2 x 2.50 closes the cash gap to the cent.
+//
+// The signal is the WINDOW plus the DIRECTION: a fill between 15:55:00 and 16:00:00 CT
+// that REDUCES the open position. A fill in that window that opens or grows exposure is
+// Jim trading, not AMP flattening, and must not be charged.
+
+test('a 15:55 fill that closes a position is a liquidation', () => {
+  // 2026-11-20, as it really happened: short 5 at 15:17, AMP buys 2 back at 15:55:02.
+  const r = one([
+    row({ side: 'Sell', qty: 5, price: 6950.75, time: '2026-11-20 15:17:27', id: '357767300' }),
+    row({ side: 'Buy',  qty: 2, price: 6971.50, time: '2026-11-20 15:55:02', id: '357767340' }),
+  ]);
+  const s = r.sessions.find(x => x.sessionDate === '2026-11-20');
+  assert.strictEqual(s.liquidatedContracts, 2);
+  assert.strictEqual(s.liquidationFee, 5.00);
+});
+
+test('one contract liquidated is one $2.50 charge, as the 23-NOV statement shows', () => {
+  const r = one([
+    row({ side: 'Sell', qty: 1, price: 7250.00, time: '2026-11-23 09:09:17', id: '365000001' }),
+    row({ side: 'Buy',  qty: 1, price: 7269.00, time: '2026-11-23 15:55:03', id: '365009031' }),
+  ]);
+  const s = r.sessions.find(x => x.sessionDate === '2026-11-23');
+  assert.strictEqual(s.liquidatedContracts, 1);
+  assert.strictEqual(s.liquidationFee, 2.50);
+  // 2 sides x 0.59 + 2.50
+  assert.strictEqual(s.fees, 3.68);
+  assert.strictEqual(s.netPnl, Math.round((s.grossPnl - 3.68) * 100) / 100);
+});
+
+test('a 15:55 fill that OPENS a position is Jim trading, not AMP flattening', () => {
+  const r = one([
+    row({ side: 'Buy',  qty: 2, price: 7000.00, time: '2026-11-24 15:55:10', id: '1' }),
+    row({ side: 'Sell', qty: 2, price: 7001.00, time: '2026-11-24 15:58:00', id: '2' }),
+  ]);
+  const s = r.sessions.find(x => x.sessionDate === '2026-11-24');
+  // Only the 15:58 sell reduces, and it closes 2 — the 15:55 buy opened from flat.
+  assert.strictEqual(s.liquidatedContracts, 2);
+});
+
+test('the window is 15:55 inclusive to 16:00 exclusive', () => {
+  const at = (time) => {
+    const r = one([
+      row({ side: 'Sell', qty: 1, price: 7000.00, time: '2026-11-24 09:00:00', id: 'a' }),
+      row({ side: 'Buy',  qty: 1, price: 7000.00, time, id: 'b' }),
+    ]);
+    return r.sessions.find(x => x.sessionDate === '2026-11-24').liquidatedContracts;
+  };
+  assert.strictEqual(at('2026-11-24 15:54:59'), 0, 'a second early is Jim closing out');
+  assert.strictEqual(at('2026-11-24 15:55:00'), 1, 'the first second of the window counts');
+  assert.strictEqual(at('2026-11-24 15:59:59'), 1, 'the last second counts');
+  assert.strictEqual(at('2026-11-24 16:00:00'), 0, 'past the cutoff is not the cutoff');
+});
+
+test('a reversal through zero charges only the contracts that were closed', () => {
+  // Short 3, then a 15:55 buy of 5: three contracts closed, two opened the other way.
+  const r = one([
+    row({ side: 'Sell', qty: 3, price: 7000.00, time: '2026-11-24 09:00:00', id: 'a' }),
+    row({ side: 'Buy',  qty: 5, price: 7000.00, time: '2026-11-24 15:55:30', id: 'b' }),
+  ]);
+  assert.strictEqual(r.sessions.find(x => x.sessionDate === '2026-11-24').liquidatedContracts, 3);
+});
+
+test('a flat day has no liquidation fee at all', () => {
+  const r = one([
+    row({ side: 'Buy',  qty: 1, price: 7000.00, time: '2026-11-24 09:00:00', id: 'a' }),
+    row({ side: 'Sell', qty: 1, price: 7001.00, time: '2026-11-24 10:00:00', id: 'b' }),
+  ]);
+  const s = r.sessions.find(x => x.sessionDate === '2026-11-24');
+  assert.strictEqual(s.liquidatedContracts, 0);
+  assert.strictEqual(s.liquidationFee, 0);
+  assert.strictEqual(s.fees, 1.18);
+});
+
+test('the liquidation rate is configurable and zero switches it off', () => {
+  const fills = [
+    row({ side: 'Sell', qty: 2, price: 7000.00, time: '2026-11-24 09:00:00', id: 'a' }),
+    row({ side: 'Buy',  qty: 2, price: 7000.00, time: '2026-11-24 15:55:00', id: 'b' }),
+  ];
+  assert.strictEqual(one(fills, { liquidationPerContract: 0 })
+    .sessions.find(x => x.sessionDate === '2026-11-24').liquidationFee, 0);
+  assert.strictEqual(one(fills, { liquidationPerContract: 1.25 })
+    .sessions.find(x => x.sessionDate === '2026-11-24').liquidationFee, 2.50);
+});
+
+test('the trade reconciliation names the liquidation rather than failing on it', () => {
+  const r = one([
+    row({ side: 'Sell', qty: 2, price: 7000.00, time: '2026-11-24 09:00:00', id: 'a' }),
+    row({ side: 'Buy',  qty: 2, price: 6999.00, time: '2026-11-24 15:55:00', id: 'b' }),
+  ]);
+  const rec = r.sessions.find(x => x.sessionDate === '2026-11-24').tradeReconciliation;
+  assert.strictEqual(rec.sessionLiquidationFee, 5.00);
+  // No trade carries the charge, so the two views must still agree once it is named.
+  assert.strictEqual(rec.balanced, true, 'the liquidation fee must not read as an unexplained gap');
+  assert.strictEqual(rec.warning, null);
 });

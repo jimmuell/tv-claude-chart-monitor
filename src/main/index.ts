@@ -1122,6 +1122,7 @@ app.on('ready', () => {
       const s = getSettings();
       return {
         perContractSideFee:  s.feePerContractSide,
+        liquidationPerContract: s.feeLiquidationPerContract,
         liquidationDaily:    s.feeLiquidationDaily,
         dataFeedMonthly:     s.feeDataMonthly,
         tradingDaysPerMonth: s.feeTradingDays,

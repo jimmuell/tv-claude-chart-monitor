@@ -170,8 +170,10 @@ export interface FeeBreakdown {
   perContractRate: number;  // $ per contract PER SIDE
   contractCount:   number;  // contract-sides today (a 5-lot round trip = 10)
   variableFees:    number;  // perContractRate × contractCount
-  dailyFixed:      number;  // liquidation + amortized data feed — reported only, NOT charged
-  totalFees:       number;  // == variableFees; dailyFixed is deliberately excluded
+  liquidatedContracts: number; // contracts AMP closed itself at the 15:55 CT cutoff
+  liquidationFees: number;  // $2.50 × liquidatedContracts — AMP really debits this
+  dailyFixed:      number;  // flat daily + amortized data feed — reported only, NOT charged
+  totalFees:       number;  // variableFees + liquidationFees; dailyFixed is excluded
 }
 
 export interface PnlSnapshot {
@@ -449,7 +451,9 @@ export interface AppSettings {
   labelSize:           'small' | 'normal' | 'large';
   apiKeyOverride:      string;
   // P&L / fee settings
-  feePerContractSide:  number;   // $ per contract PER SIDE, default 0.60 (AMP); $1.20 round trip
+  feePerContractSide:  number;   // $ per contract PER SIDE, default 0.59 (AMP); $1.18 round trip
+  // $ per contract AMP closes itself at the 15:55 CT cutoff. Default 2.50, statement-proven.
+  feeLiquidationPerContract: number;
   feeLiquidationDaily: number;   // $/day, default 0 — AMP bills none; excluded from net
   feeDataMonthly:      number;   // $/month, default 0 — AMP bills none; excluded from net
   feeTradingDays:      number;   // trading days/month, default 21 (only amortises feeDataMonthly)

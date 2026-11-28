@@ -238,8 +238,8 @@ test('a round trip through the real engine prices exactly as the CSV path does',
   assert.strictEqual(s.sessionDate, '2026-11-12');
   assert.strictEqual(s.grossPnl, 50);        // 10 pts x 1 x $5
   assert.strictEqual(s.contractSides, 2);
-  assert.strictEqual(s.fees, 1.20);          // $0.60 per contract per side
-  assert.strictEqual(s.netPnl, 48.80);
+  assert.strictEqual(s.fees, 1.18);          // $0.59 per contract per side
+  assert.strictEqual(s.netPnl, 48.82);
 });
 
 test('paper commissions are null, so fees still come from the rate and never from the feed', () => {
@@ -247,8 +247,8 @@ test('paper commissions are null, so fees still come from the rate and never fro
     exec({ id: 'a', orderId: 'A', side: 1,  qty: 2, price: 7000, commission: null, time: Date.parse('2026-11-12T15:00:00Z') }),
     exec({ id: 'b', orderId: 'B', side: -1, qty: 2, price: 7000, commission: null, time: Date.parse('2026-11-12T16:00:00Z') }),
   ]);
-  assert.strictEqual(r.sessions[0].fees, 2.40, '4 contract-sides x $0.60');
-  assert.strictEqual(r.sessions[0].netPnl, -2.40);
+  assert.strictEqual(r.sessions[0].fees, 2.36, '4 contract-sides x $0.59');
+  assert.strictEqual(r.sessions[0].netPnl, -2.36);
 });
 
 test('the fee rate is configurable, so it cannot drift from the fee calculator', () => {
