@@ -13,6 +13,7 @@ import { LiveFeedReader } from './live-feed-reader';
 import { CorrectionsStore } from './corrections-store';
 import { OpeningBalanceStore } from './opening-balance-store';
 import { DailyLedgerStore } from './daily-ledger-store';
+import { PaperJournalStore } from './paper-journal-store';
 import { currentSessionDate } from './session-clock-bridge';
 import { sharedModule } from './shared-require';
 import type { FeeConfig } from './fee-calculator';
@@ -135,6 +136,7 @@ let liveFeed:        LiveFeedReader | null = null;
 let correctionsStore: CorrectionsStore | null = null;
 let openingStore:     OpeningBalanceStore | null = null;
 let ledgerStore:      DailyLedgerStore | null = null;
+let paperJournal:     PaperJournalStore | null = null;
 let pnlWindow:       BrowserWindow | null = null;
 let trayTitleTimer:  ReturnType<typeof setInterval> | null = null;
 let tradeStore:      TradeStore     | null = null;
@@ -682,6 +684,9 @@ type TrayTitleOpts = {
   appliedCorrections?: string[];
   /** The CDP connection's own state, so "lost" can be said differently from "no broker". */
   cdpState?: string; cdpLostAt?: number | null;
+  /** Paper only: the reset lines and the subtotals either side of them (TVCM-50). */
+  paperResets?: string[];
+  paperSegments?: import('../shared/types').PaperSegmentSubtotal[];
 };
 const { trayTitleColoured, trayTooltip } = sharedModule('tray-title.js') as {
   trayTitleColoured: (s: OrderImportState | null, o?: TrayTitleOpts) => string;
@@ -981,6 +986,10 @@ function refreshTrayTitle(): void {
     // problems with different answers, and only the manager knows which one this is.
     cdpState:      cdpStatus.state,
     cdpLostAt:     cdpStatus.lostAt,
+    // Paper only. The displayed session carries them when it spans a reset; the tooltip
+    // refuses them in live mode anyway, so this is the second of two guards (TVCM-50).
+    paperResets:   (merged.session as any)?.paperResets ?? [],
+    paperSegments: (merged.session as any)?.paperSegments ?? [],
   };
   try {
     // monospacedDigit stops the title's width jittering as the number changes.
@@ -1234,6 +1243,8 @@ app.on('ready', () => {
   const importSettings = getSettings();
   correctionsStore = new CorrectionsStore(app.getPath('userData'));
   ledgerStore      = new DailyLedgerStore(app.getPath('userData'));
+  // Paper only, enforced inside the store as well as at every call site.
+  paperJournal     = new PaperJournalStore(app.getPath('userData'));
   // The ledger answers "did that session trade?" for the opening balance's roll guard.
   // Across a weekend an unchanged balance is the ROLLED one, and until TVCM-49 the guard
   // read unchanged as "not rolled" and refused 2026-11-23's correct figure forever.
@@ -1260,7 +1271,12 @@ app.on('ready', () => {
     evalPage,
     mode:           feedMode,
     pollIntervalMs: Math.max(1, importSettings.liveFeedPollSeconds ?? 5) * 1000,
-    perContractSideFee: () => getSettings().feePerContractSide ?? 0.60,
+    perContractSideFee: () => getSettings().feePerContractSide ?? 0.59,
+    liquidationPerContract: () => getSettings().feeLiquidationPerContract ?? 2.50,
+    paperJournal: {
+      observe:  (mode, input) => paperJournal?.observe(mode, input) ?? null,
+      priceAll: (mode, opts)  => paperJournal!.priceAll(mode, opts),
+    },
     corrections: () => correctionsStore?.list(paperMode() ? 'paper' : 'live') ?? [],
     brokerGross: (payload) => brokerGrossForSolve(payload),
     // Every poll is offered for the session's opening balance; at most one is recorded.
@@ -1431,6 +1447,14 @@ app.on('ready', () => {
   ipcMain.handle(IPC.PAPER_MODE_SET, (_e, on: boolean) => { setPaperMode(!!on); return paperMode(); });
 
   // Corrections: Jim's recorded missing fills. Nothing is ever added without his click.
+  // Paper only, twice over: refused here unless paper mode is on, and refused again by
+  // the store. The journal is the only copy of anything TradingView has reset away.
+  ipcMain.handle(IPC.PAPER_JOURNAL_FRESH, () => {
+    if (!paperMode()) return false;
+    const done = paperJournal?.startFresh('paper') ?? false;
+    if (done) { void liveFeed?.readOnce(); publishPnl(); }
+    return done;
+  });
   ipcMain.handle(IPC.CORRECTION_LIST, () => correctionsWithReview());
   ipcMain.handle(IPC.CORRECTION_SUGGESTION, () => liveFeed?.getState().suggestion ?? null);
   ipcMain.handle(IPC.CORRECTION_ADD, (_e, input: unknown) => {

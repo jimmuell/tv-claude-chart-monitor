@@ -29,6 +29,12 @@ contextBridge.exposeInMainWorld('pnlApi', {
     ipcRenderer.on(IPC.PAPER_MODE_PUSH, handler);
     return () => ipcRenderer.removeListener(IPC.PAPER_MODE_PUSH, handler);
   },
+  /**
+   * Paper only: forgets every paper fill TVCM has recorded. For fills TradingView has
+   * already reset away this is the ONLY copy, so the window confirms before calling it.
+   */
+  startPaperJournalFresh: (): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.PAPER_JOURNAL_FRESH),
   /** Jim's recorded missing fills for the current mode. */
   listCorrections: (): Promise<Correction[]> => ipcRenderer.invoke(IPC.CORRECTION_LIST),
   /** What TVCM believes is missing, if anything. Offered only — never applied. */

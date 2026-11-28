@@ -16,6 +16,8 @@ declare module '*/pnl-view.mjs' {
   export function moneyClass(value: number | null | undefined): string;
   /** The Past-days Difference cell: a tick, the gap, or why there is nothing to compare. */
   export function ledgerMark(row: unknown): string;
+  /** "Closed", "Open", or "Ended by reset" for a trade a paper reset cut short. */
+  export function tradeStatusLabel(trade: unknown): string;
   export function fmtClock(fillTime: string | null | undefined): string;
   export function fmtStamp(fillTime: string | null | undefined): string;
   export function fmtDayStamp(fillTime: string | null | undefined): string;

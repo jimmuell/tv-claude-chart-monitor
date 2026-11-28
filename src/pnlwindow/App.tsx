@@ -142,7 +142,13 @@ const Trades: React.FC<{ detail: SessionDetail }> = ({ detail }) => {
                 onClick={() => { setCursor(idx); setOpenId(expanded ? null : t.id); }}
               >
                 <td className="num">{t.number}</td>
-                <td>{r.time}{r.isOpen && <span className="tag open">OPEN</span>}{r.crosses && <span className="tag cross">CROSSES</span>}</td>
+                <td>{r.time}
+                  {/* A trade the paper reset ended will never get an exit; "OPEN" would
+                      have Jim waiting for one (TVCM-50). */}
+                  {r.isOpen && ((t as any).endedByReset
+                    ? <span className="tag cross" title="TradingView's paper account was reset while this trade was open — it has no exit and none is invented">{view.tradeStatusLabel(t).toUpperCase()}</span>
+                    : <span className="tag open">OPEN</span>)}
+                  {r.crosses && <span className="tag cross">CROSSES</span>}</td>
                 <td><span className={`dir ${r.direction}`}>{r.direction}</span></td>
                 <td className="num">{r.size}</td>
                 <td className="num">{r.avgEntry}</td>
@@ -537,6 +543,22 @@ export function App() {
     await refreshCorrections();
   }, [suggestion, refreshCorrections]);
 
+  /**
+   * Empties the paper journal, after a confirm. The confirm is not ceremony: the journal
+   * is the ONLY copy of any paper fill TradingView has already wiped, so this is the one
+   * action in the window that can destroy data nothing else holds.
+   */
+  const startPaperJournalFresh = useCallback(async () => {
+    const ok = window.confirm(
+      'Forget every paper fill TVCM has recorded?\n\n'
+      + 'This is TVCM\u2019s own copy, and for anything TradingView has already reset away it is '
+      + 'the only one. Live trading is not affected.');
+    if (!ok) return;
+    await window.pnlApi.startPaperJournalFresh();
+    await refreshCorrections();
+    setDataVersion(v => v + 1);
+  }, [refreshCorrections]);
+
   // Kept in a ref so the push handler above always re-selects the day being viewed.
   const selectedRef = React.useRef('');
   useEffect(() => { selectedRef.current = selected; }, [selected]);
@@ -595,6 +617,15 @@ export function App() {
             <input type="checkbox" checked={paper} onChange={(e) => { void window.pnlApi.setPaperMode(e.target.checked); }} />
             Paper mode
           </label>
+          {/* Jim's own way to start over. Paper only, and never automatic: TVCM keeps
+              paper fills precisely so a reset cannot throw them away, so the only thing
+              that may throw them away is Jim saying so (TVCM-50). */}
+          {paper && (
+            <button className="btn-link" title="Forget every paper fill TVCM has recorded and start the journal again"
+                    onClick={() => { void startPaperJournalFresh(); }}>
+              Start paper journal fresh
+            </button>
+          )}
           <span className="source">{state?.fileName ?? 'no file'}</span>
           <button className="btn-close" onClick={() => window.pnlApi.close()} title="Close (Esc)">Close</button>
         </div>

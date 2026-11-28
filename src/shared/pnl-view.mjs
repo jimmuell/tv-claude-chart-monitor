@@ -121,8 +121,33 @@ export function summaryRows(detail, state) {
       value: fmtMoney(carried), tone: moneyClass(carried), note: true,
     });
   }
+  // TVCM-50: a paper day that spans a reset. The headline stays the WHOLE day — that is
+  // the number Jim wants — and these explain how it splits, so he does not have to
+  // re-derive it by hand. Only when there really was a split: one segment is not one.
+  const segments = s.paperSegments || [];
+  for (const [i, line] of (s.paperResets || []).entries()) {
+    rows.push({ key: `paper-reset-${i}`, label: 'Paper account', value: line, tone: 'flat', note: true });
+  }
+  if (segments.length > 1) {
+    for (const [i, seg] of segments.entries()) {
+      const label = i === 0 ? 'Before the reset'
+        : (i === segments.length - 1 ? 'After the reset' : `Between resets (${i})`);
+      rows.push({ key: `paper-seg-${i}`, label, value: fmtMoney(seg.netPnl), tone: moneyClass(seg.netPnl) });
+    }
+  }
   rows.push({ key: 'asof', label: 'As of', value: fmtImportedAt(state && state.importedAt), tone: 'flat' });
   return rows;
+}
+
+/**
+ * What a trade's status is called. A trade still open when TradingView's paper account
+ * was reset will never get an exit, and "Open" would have Jim waiting for one — so it
+ * says what actually happened instead (TVCM-50).
+ */
+export function tradeStatusLabel(trade) {
+  const t = trade || {};
+  if (t.endedByReset) return 'Ended by reset';
+  return t.status === 'CLOSED' ? 'Closed' : 'Open';
 }
 
 /**

@@ -20,6 +20,10 @@ export function toImportedSession(s: any): ImportedSession {
     netPnl:              s.netPnl,
     openPositionAtStart: s.openPositionAtStart,
     openPositionAtEnd:   s.openPositionAtEnd,
+    // Paper only, and absent on every live session: how a day that spans a paper
+    // account reset splits, and the sentences that explain it (TVCM-50).
+    ...(s.paperSegments ? { paperSegments: s.paperSegments } : {}),
+    ...(s.paperResets   ? { paperResets:   s.paperResets   } : {}),
   };
 }
 
@@ -29,6 +33,9 @@ export function toImportedTrade(t: any): ImportedTrade {
     id: t.id, status: t.status, direction: t.direction,
     sessionDate: t.sessionDate, openSessionDate: t.openSessionDate,
     crossesBoundary: t.crossesBoundary,
+    // A paper trade the reset cut short: still OPEN, because no exit is invented, but
+    // it will never get one and the window says so instead of "OPEN" (TVCM-50).
+    ...(t.endedByReset ? { endedByReset: true } : {}),
     openTime: t.openTime, closeTime: t.closeTime,
     entryQty: t.entryQty, exitQty: t.exitQty,
     avgEntry: t.avgEntry, avgExit: t.avgExit,

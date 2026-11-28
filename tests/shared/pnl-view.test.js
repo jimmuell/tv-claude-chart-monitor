@@ -352,3 +352,43 @@ test('the difference cell distinguishes "agrees" from "nothing to compare"', () 
   assert.strictEqual(v.ledgerMark({}), '');
   assert.strictEqual(v.ledgerMark(null), '');
 });
+
+// ── TVCM-50: a paper day that spans a reset ──────────────────────────────
+
+test('the Summary gains a line per reset and a subtotal per segment', () => {
+  const detail = {
+    sessionDate: '2026-11-20', boundary: null, trades: [], fills: [],
+    session: { sessionDate: '2026-11-20', netPnl: 70.28, grossPnl: 75, fees: 4.72,
+               contractSides: 8, roundTrips: 4, openPositionAtEnd: 0,
+               paperResets: ['Paper account reset at 1:42 PM CT'],
+               paperSegments: [{ index: 0, netPnl: 56.46, endedByReset: true },
+                               { index: 1, netPnl: 13.82, endedByReset: false }] },
+  };
+  const keys = v.summaryRows(detail, {}).map(r => r.key);
+  assert.ok(keys.includes('paper-reset-0'), 'the reset itself');
+  assert.ok(keys.includes('paper-seg-0') && keys.includes('paper-seg-1'), 'both subtotals');
+  const rows = v.summaryRows(detail, {});
+  assert.strictEqual(rows.find(r => r.key === 'paper-seg-0').value, '+$56.46');
+  assert.strictEqual(rows.find(r => r.key === 'paper-seg-1').value, '+$13.82');
+  assert.match(rows.find(r => r.key === 'paper-reset-0').value, /1:42 PM CT/);
+  // The headline is still the whole day, not a segment.
+  assert.strictEqual(rows.find(r => r.key === 'net').value, '+$70.28');
+});
+
+test('a day with no reset looks exactly as it always did', () => {
+  const detail = {
+    sessionDate: '2026-11-20', boundary: null, trades: [], fills: [],
+    session: { sessionDate: '2026-11-20', netPnl: 13.82, grossPnl: 15, fees: 1.18,
+               contractSides: 2, roundTrips: 1, openPositionAtEnd: 0,
+               paperResets: [], paperSegments: [{ index: 0, netPnl: 13.82, endedByReset: false }] },
+  };
+  const keys = v.summaryRows(detail, {}).map(r => r.key);
+  assert.ok(!keys.some(k => String(k).startsWith('paper-')), 'one segment is not a split');
+});
+
+test('a trade the reset ended says so instead of looking merely unfinished', () => {
+  assert.strictEqual(v.tradeStatusLabel({ status: 'CLOSED' }), 'Closed');
+  assert.strictEqual(v.tradeStatusLabel({ status: 'OPEN' }), 'Open');
+  assert.strictEqual(v.tradeStatusLabel({ status: 'OPEN', endedByReset: true }), 'Ended by reset');
+  assert.strictEqual(v.tradeStatusLabel(null), 'Open');
+});

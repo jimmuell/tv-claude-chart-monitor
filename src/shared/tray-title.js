@@ -312,6 +312,20 @@ function trayTooltip(state, options) {
       lines.push('Showing the last good import — the number above is not being refreshed');
     }
   }
+  // TVCM-50: a paper day totalled across a reset is the right number, but a right number
+  // nobody can explain is one Jim has to re-derive by hand. Paper only — a reset line on
+  // a live money display is the one thing paper mode exists to prevent — and only when
+  // there really was a split, because one segment is not a split.
+  if (opts.paperMode) {
+    for (const line of (opts.paperResets || [])) lines.push(line);
+    const segs = opts.paperSegments || [];
+    if (segs.length > 1) {
+      lines.push(segs.map((seg, i) => {
+        const label = i === 0 ? 'Before the reset' : (i === segs.length - 1 ? 'After' : `Segment ${i + 1}`);
+        return `${label} ${formatNet(seg.netPnl)}`;
+      }).join('  ·  '));
+    }
+  }
   // A number that includes a fill TVCM added is not purely TradingView's, and says so.
   const added = (opts.appliedCorrections || []).length;
   if (added > 0) lines.push(`Includes ${added} added fill${added === 1 ? '' : 's'} missing from TradingView\u2019s records`);

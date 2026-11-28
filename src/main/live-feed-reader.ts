@@ -20,6 +20,8 @@ export interface LiveFeedOptions {
   mode?:           'live' | 'paper';
   pollIntervalMs?: number;
   perContractSideFee?: () => number;
+  /** $ per contract AMP closes itself at the cutoff; the paper journal prices with it too. */
+  liquidationPerContract?: () => number;
   /** Jim's recorded missing fills for this mode, read fresh on every poll. */
   corrections?: () => unknown[];
   /** The broker's realized gross for the session, used to solve a suggested price. */
@@ -29,6 +31,15 @@ export interface LiveFeedOptions {
    * The reader does not decide anything about it — it only hands over what it saw.
    */
   onReading?: (info: Record<string, unknown>) => void;
+  /**
+   * TVCM's own copy of the paper fills. Supplied always, consulted ONLY in paper mode —
+   * the one call below is inside `this.mode === 'paper'`, and the store refuses any
+   * other mode as well, so live never reads or writes `paper-fills.json`.
+   */
+  paperJournal?: {
+    observe: (mode: 'live' | 'paper', input: Record<string, unknown>) => Record<string, unknown> | null;
+    priceAll: (mode: 'live' | 'paper', opts: Record<string, unknown>) => Record<string, unknown>;
+  };
   now?:            () => number;
   /** Where this MODE's last reading is cached. Live and paper never share a file. */
   statePath?:      string | null;
@@ -83,9 +94,11 @@ export class LiveFeedReader {
   private mode:     'live' | 'paper';
   private pollMs:   number;
   private feeRate:  () => number;
+  private liquidationRate: () => number;
   private corrections: () => unknown[];
   private brokerGross: (payload: unknown) => number | null;
   private onReading?: (info: Record<string, unknown>) => void;
+  private paperJournal?: LiveFeedOptions['paperJournal'];
   private now:      () => number;
   private statePath: string | null;
   private onChange?: (state: LiveFeedState) => void;
@@ -123,10 +136,12 @@ export class LiveFeedReader {
     this.evalPage  = opts.evalPage;
     this.mode      = opts.mode ?? 'live';
     this.pollMs    = opts.pollIntervalMs ?? DEFAULT_POLL_MS;
-    this.feeRate   = opts.perContractSideFee ?? (() => 0.60);
+    this.feeRate   = opts.perContractSideFee ?? (() => 0.59);
+    this.liquidationRate = opts.liquidationPerContract ?? (() => 2.50);
     this.corrections = opts.corrections ?? (() => []);
     this.brokerGross = opts.brokerGross ?? (() => null);
     this.onReading = opts.onReading;
+    this.paperJournal = opts.paperJournal;
     this.now       = opts.now ?? (() => Date.now());
     this.statePath = opts.statePath ?? null;
     this.onChange  = opts.onChange;
@@ -232,18 +247,63 @@ export class LiveFeedReader {
       // dropped rather than priced from however much of it happened to be in the window.
       // `today` is passed because AMP keeps the current session in orders(), which carries
       // no 500-row cap, so the cap cannot have hidden the start of it.
-      const anchored = liveFeed.anchorFills(feed.fills, liveFeed.sumPositionQty(payload.positions), {
-        historyTruncated: payload.historyTruncated === true,
-        currentSession:   currentSessionDate(new Date(at)),
-      });
-      if (!anchored.anchored) {
-        return this.hardFail(at, payload, 'unreadable', liveFeed.TRUNCATED_CODE, anchored.reason);
+      // PAPER takes a different road from here (TVCM-50). TradingView's "reset paper
+      // account" wipes allExecutions(), and on paper that list is the account's whole
+      // history rather than the session's. Anchoring the wiped list hard-failed and
+      // dropped the day; worse, once one round trip had been taken after the reset it
+      // anchored cleanly and published that alone as the day. So on paper the JOURNAL is
+      // the authority: it keeps every fill TVCM has ever seen, records the reset, and
+      // prices each segment separately so FIFO can never reach across one.
+      //
+      // Anchoring is not needed here and is deliberately skipped: it exists because AMP's
+      // ordersHistory() is capped at 500 rows, and the journal solves the same problem
+      // better for paper by never forgetting anything in the first place.
+      const paperMode = this.mode === 'paper';
+      let anchored: any = null;
+      let result: any = null;
+      let corrected: any = { appliedIds: [], withheld: [] };
+      let rawFills: any[] = [];
+
+      if (paperMode && this.paperJournal) {
+        this.paperJournal.observe('paper', {
+          at,
+          brokerId: payload.brokerId ?? null,
+          paperMode: true,
+          account: payload.account ?? null,
+          executionsAvailable: payload.executionsAvailable !== false,
+          executions: payload.executions,
+          openQty: liveFeed.sumPositionQty(payload.positions),
+          balance: payload.balances ? payload.balances.accountBalance : null,
+        });
+        const journalled = this.paperJournal.priceAll('paper', {
+          perContractSideFee: this.feeRate(),
+          liquidationPerContract: this.liquidationRate(),
+        }) as any;
+        rawFills = journalled.fills || [];
+        corrected = corrections.analyseWithCorrections(rawFills, this.corrections(), {
+          mode: this.mode, perContractSideFee: this.feeRate(), skipped: feed.skipped,
+        });
+        // The journal's own per-segment arithmetic is the answer; corrections only ever
+        // ADD a fill, so its sessions are carried through with the subtotals attached.
+        result = { ...corrected.result, sessions: journalled.sessions, trades: journalled.trades };
+        anchored = { anchored: true, truncated: false, reason: null,
+                     coveredSessions: (journalled.sessions || []).map((x: any) => x.sessionDate),
+                     outOfWindowSessions: [], fills: rawFills };
+      } else {
+        anchored = liveFeed.anchorFills(feed.fills, liveFeed.sumPositionQty(payload.positions), {
+          historyTruncated: payload.historyTruncated === true,
+          currentSession:   currentSessionDate(new Date(at)),
+        });
+        if (!anchored.anchored) {
+          return this.hardFail(at, payload, 'unreadable', liveFeed.TRUNCATED_CODE, anchored.reason);
+        }
+        // Jim's accepted corrections are part of every calculation from here on.
+        corrected = corrections.analyseWithCorrections(anchored.fills, this.corrections(), {
+          mode: this.mode, perContractSideFee: this.feeRate(), skipped: feed.skipped,
+        });
+        result = corrected.result;
+        rawFills = anchored.fills || [];
       }
-      // Jim's accepted corrections are part of every calculation from here on.
-      const corrected = corrections.analyseWithCorrections(anchored.fills, this.corrections(), {
-        mode: this.mode, perContractSideFee: this.feeRate(), skipped: feed.skipped,
-      });
-      const result = corrected.result;
       const today = currentSessionDate(new Date(at));
       const match = (result.sessions || []).find((s: any) => s.sessionDate === today);
 
@@ -313,7 +373,7 @@ export class LiveFeedReader {
       // says something happened, that is the blind case, named.
       const blindDetail = shape.empty ? ' (nothing was returned, so the shape proved nothing)' : '';
 
-      this.lastRawFills = anchored.fills || [];
+      this.lastRawFills = rawFills;
       this.lastCoveredSessions = anchored.coveredSessions || [];
       this.lastOutOfWindow     = anchored.outOfWindowSessions || [];
       // Its own latch: logOnce() shares one slot with the fault codes, and the "recovered"

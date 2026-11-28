@@ -53,6 +53,8 @@ export const IPC = {
   CORRECTION_ADD:            'correction:add',
   CORRECTION_REMOVE:         'correction:remove',
   CORRECTION_SUGGESTION:     'correction:suggestion',
+  /** Paper only: empties TVCM's own copy of the paper fills, at Jim's request. */
+  PAPER_JOURNAL_FRESH:       'paperJournal:fresh',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -204,6 +206,22 @@ export interface ImportedSession {
   netPnl:              number;
   openPositionAtStart: number;
   openPositionAtEnd:   number;  // signed contracts still open when the session ended
+  // --- paper only, absent on every live session (TVCM-50) ---
+  /** Subtotals either side of a paper account reset. Absent, or length > 1. */
+  paperSegments?: PaperSegmentSubtotal[];
+  /** "Paper account reset at 1:42 PM CT" — one line per reset in this session. */
+  paperResets?:   string[];
+}
+
+/** One stretch of a paper session between resets, priced on its own. */
+export interface PaperSegmentSubtotal {
+  index:         number;
+  endedByReset:  boolean;
+  grossPnl:      number;
+  fees:          number;
+  netPnl:        number;
+  contractSides: number;
+  openAtEnd:     number;
 }
 
 /** One fill as the engine parsed it, for the raw-rows view. */
@@ -227,6 +245,9 @@ export interface ImportedTrade {
   sessionDate:     string | null;   // the session it CLOSED in; null while open
   openSessionDate: string;
   crossesBoundary: boolean;
+  /** Paper only: TradingView's paper account was reset while this trade was open, so it
+   *  will never get an exit and none is invented (TVCM-50). */
+  endedByReset?:   boolean;
   openTime:        string;
   closeTime:       string | null;
   entryQty:        number;

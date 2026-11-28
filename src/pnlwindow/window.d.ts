@@ -11,6 +11,8 @@ declare global {
       getPaperMode(): Promise<{ paperMode: boolean; merged: MergedPnlState }>;
       setPaperMode(on: boolean): Promise<boolean>;
       onPaperMode(cb: (on: boolean) => void): () => void;
+    /** Paper only: forgets TVCM's own copy of the paper fills, at Jim's request. */
+    startPaperJournalFresh(): Promise<boolean>;
       listCorrections(): Promise<Correction[]>;
       getSuggestion(): Promise<MissingFillSuggestion | null>;
       addCorrection(c: unknown): Promise<Correction | null>;

@@ -790,3 +790,61 @@ test('the clock reads in Chicago time, which is the only clock TVCM uses', () =>
   assert.strictEqual(tt.clockAt(at('2026-11-17T15:30:00Z')), '9:30 AM CT');
   assert.strictEqual(tt.clockAt(null), null);
 });
+
+// ── TVCM-50: the tooltip says a paper reset happened ─────────────────────
+//
+// A day totalled across a reset is the right number, but a right number nobody can
+// explain is one Jim has to re-derive by hand. The reset lines say where it came from,
+// and the per-segment subtotals say how it splits.
+
+test('a paper reset is named in the tooltip, with its subtotals', () => {
+  const state = {
+    session: { sessionDate: '2026-11-20', netPnl: 70.28, grossPnl: 75, fees: 4.72,
+               contractSides: 8, roundTrips: 4, openPositionAtEnd: 0 },
+    currentSession: '2026-11-20', importedAt: Date.parse('2026-11-20T20:00:00Z'),
+    errorCode: null, errorMessage: null,
+  };
+  const tip = tt.trayTooltip(state, {
+    now: Date.parse('2026-11-20T20:00:00Z'), source: 'feed', paperMode: true,
+    paperResets: ['Paper account reset at 1:42 PM CT'],
+    paperSegments: [{ index: 0, netPnl: 56.46, endedByReset: true },
+                    { index: 1, netPnl: 13.82, endedByReset: false }],
+  });
+  assert.match(tip, /Paper account reset at 1:42 PM CT/);
+  assert.match(tip, /Before the reset \+\$56\.46/);
+  assert.match(tip, /After \+\$13\.82/);
+});
+
+test('with no reset the tooltip gains nothing at all', () => {
+  const state = {
+    session: { sessionDate: '2026-11-20', netPnl: 13.82, grossPnl: 15, fees: 1.18,
+               contractSides: 2, roundTrips: 1, openPositionAtEnd: 0 },
+    currentSession: '2026-11-20', importedAt: Date.parse('2026-11-20T20:00:00Z'),
+    errorCode: null, errorMessage: null,
+  };
+  const plain = tt.trayTooltip(state, { now: Date.parse('2026-11-20T20:00:00Z'), source: 'feed', paperMode: true });
+  assert.ok(!/reset/i.test(plain));
+  // A single segment is not a split and must not be described as one.
+  const one = tt.trayTooltip(state, {
+    now: Date.parse('2026-11-20T20:00:00Z'), source: 'feed', paperMode: true,
+    paperResets: [], paperSegments: [{ index: 0, netPnl: 13.82, endedByReset: false }],
+  });
+  assert.ok(!/Before the reset/.test(one));
+});
+
+test('reset lines never reach a LIVE tooltip', () => {
+  // They cannot be produced in live mode, but the tooltip refuses them anyway: a paper
+  // artefact on a live money display is the one thing paper mode exists to prevent.
+  const state = {
+    session: { sessionDate: '2026-11-20', netPnl: 1, grossPnl: 1, fees: 0,
+               contractSides: 2, roundTrips: 1, openPositionAtEnd: 0 },
+    currentSession: '2026-11-20', importedAt: Date.parse('2026-11-20T20:00:00Z'),
+    errorCode: null, errorMessage: null,
+  };
+  const tip = tt.trayTooltip(state, {
+    now: Date.parse('2026-11-20T20:00:00Z'), source: 'feed', paperMode: false,
+    paperResets: ['Paper account reset at 1:42 PM CT'],
+    paperSegments: [{ index: 0, netPnl: 1, endedByReset: true }, { index: 1, netPnl: 0, endedByReset: false }],
+  });
+  assert.ok(!/reset/i.test(tip));
+});
