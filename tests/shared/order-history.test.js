@@ -383,3 +383,151 @@ test('the trade reconciliation names the liquidation rather than failing on it',
   assert.strictEqual(rec.balanced, true, 'the liquidation fee must not read as an unexplained gap');
   assert.strictEqual(rec.warning, null);
 });
+
+// ── TVCM-54: the broker says which orders are its own ───────────────────
+//
+// TVCM-49 detected AMP's liquidations by time and direction — a reducing fill inside
+// 15:55-16:00 CT — and said plainly that it was the fee model's only heuristic, because
+// nothing in the order marked one. TVCM-51 attempt 5 found the marker.
+//
+// Across all 893 filled orders in AMP's 1,411-row history, `client_order_id` splits three
+// ways: 889 are `order_<epoch>_<n>` (Jim, through TradingView), 2 are `CQG_<id>` (ordinary
+// 09:32 fills on 11-27), and exactly 2 begin `AMP_WebAPI_` — which are PRECISELY the two
+// statement-proven liquidations. 2 for 2, zero false positives.
+//
+//   357767340  AMP_WebAPI_8d2dad4c-...  Buy 2 @ 6971.50  2026-11-20 15:55:02 CT
+//   365009031  AMP_WebAPI_df939952-...  Buy 1 @ 7269.00  2026-11-23 15:55:03 CT
+//
+// So the rule is now a fact, not an inference. The clock survives only as a fallback for
+// rows that carry no client order id at all — every CSV row, since the export has no such
+// column.
+
+/** A feed-shaped fill, which unlike a CSV row carries the broker's client order id. */
+const feedFill = (over) => ({
+  orderId: '1', symbol: 'CME_MINI:MESZ2026', side: 'Buy', qty: 1, price: 7000,
+  fillTime: '2026-11-23 15:55:03', sessionDate: '2026-11-23',
+  status: 'Filled', orderType: '', source: 'live-feed', line: 0, ...over,
+});
+
+test('an AMP_WebAPI_ order is a liquidation, and the rule is recorded', () => {
+  // The real 2026-11-23 pair: Jim shorts 1 in the morning, AMP buys it back at 15:55:03.
+  const r = oh.analyseFills([
+    feedFill({ orderId: '365000001', side: 'Sell', qty: 1, price: 7250,
+               fillTime: '2026-11-23 09:09:17', clientOrderId: 'order_1795000000000_12' }),
+    feedFill({ orderId: '365009031', side: 'Buy', qty: 1, price: 7269,
+               fillTime: '2026-11-23 15:55:03',
+               clientOrderId: 'AMP_WebAPI_df939952-990d-4f21-968a-7654d5267109' }),
+  ], { perContractSideFee: 0.59, liquidationPerContract: 2.50 });
+  const s = r.sessions[0];
+  assert.strictEqual(s.liquidatedContracts, 1);
+  assert.strictEqual(s.liquidationFee, 2.50);
+  assert.strictEqual(s.liquidationRule, 'client-order-id');
+});
+
+test('the 2026-11-20 pair: two contracts, $5.00, by the same rule', () => {
+  const r = oh.analyseFills([
+    feedFill({ orderId: '357767300', side: 'Sell', qty: 5, price: 6950.75,
+               fillTime: '2026-11-20 15:17:27', sessionDate: '2026-11-20',
+               clientOrderId: 'order_1795000000000_7' }),
+    feedFill({ orderId: '357767340', side: 'Buy', qty: 2, price: 6971.50,
+               fillTime: '2026-11-20 15:55:02', sessionDate: '2026-11-20',
+               clientOrderId: 'AMP_WebAPI_8d2dad4c-ac05-411c-8df9-a5d745fcb54c' }),
+  ], { perContractSideFee: 0.59, liquidationPerContract: 2.50 });
+  const s = r.sessions[0];
+  assert.strictEqual(s.liquidatedContracts, 2);
+  assert.strictEqual(s.liquidationFee, 5.00);
+  assert.strictEqual(s.liquidationRule, 'client-order-id');
+});
+
+test('Jim closing his OWN position at 15:55 is no longer charged for it', () => {
+  // This is what the marker buys. Under the clock rule alone, a reducing fill at 15:55
+  // was AMP flattening by definition — so Jim squaring up a minute early paid $2.50 a
+  // contract he did not owe.
+  const r = oh.analyseFills([
+    feedFill({ orderId: 'a', side: 'Sell', qty: 2, price: 7000,
+               fillTime: '2026-11-23 09:00:00', clientOrderId: 'order_1795000000000_1' }),
+    feedFill({ orderId: 'b', side: 'Buy', qty: 2, price: 7001,
+               fillTime: '2026-11-23 15:55:30', clientOrderId: 'order_1795000000000_2' }),
+  ], { perContractSideFee: 0.59, liquidationPerContract: 2.50 });
+  assert.strictEqual(r.sessions[0].liquidatedContracts, 0);
+  assert.strictEqual(r.sessions[0].liquidationFee, 0);
+});
+
+test('a CQG_ order is not AMP flattening either', () => {
+  // The two CQG_ rows in Jim's history are ordinary 09:32 fills on 11-27. The rule is the
+  // specific prefix, not merely "not order_".
+  const r = oh.analyseFills([
+    feedFill({ orderId: 'a', side: 'Sell', qty: 5, price: 7259,
+               fillTime: '2026-11-27 09:32:00', sessionDate: '2026-11-27',
+               clientOrderId: 'order_1795000000000_1' }),
+    feedFill({ orderId: '377759333', side: 'Buy', qty: 5, price: 7259,
+               fillTime: '2026-11-27 09:32:20', sessionDate: '2026-11-27',
+               clientOrderId: 'CQG_377759333' }),
+  ], { perContractSideFee: 0.59, liquidationPerContract: 2.50 });
+  assert.strictEqual(r.sessions[0].liquidatedContracts, 0);
+});
+
+test('an AMP_WebAPI_ order at ANY hour is still a liquidation', () => {
+  // The clock rule could only ever see 15:55-16:00. On an early-close day AMP flattens
+  // earlier, and the marker does not care what time it is (TVCM-54 Task 3).
+  const r = oh.analyseFills([
+    feedFill({ orderId: 'a', side: 'Sell', qty: 3, price: 7000,
+               fillTime: '2026-11-27 09:00:00', sessionDate: '2026-11-27',
+               clientOrderId: 'order_1795000000000_1' }),
+    feedFill({ orderId: 'b', side: 'Buy', qty: 3, price: 7005,
+               fillTime: '2026-11-27 11:55:12', sessionDate: '2026-11-27',
+               clientOrderId: 'AMP_WebAPI_deadbeef' }),
+  ], { perContractSideFee: 0.59, liquidationPerContract: 2.50 });
+  assert.strictEqual(r.sessions[0].liquidatedContracts, 3);
+  assert.strictEqual(r.sessions[0].liquidationFee, 7.50);
+});
+
+test('an AMP_WebAPI_ order that OPENS exposure closes nothing', () => {
+  const r = oh.analyseFills([
+    feedFill({ orderId: 'b', side: 'Buy', qty: 3, price: 7005,
+               fillTime: '2026-11-23 15:55:12', clientOrderId: 'AMP_WebAPI_deadbeef' }),
+  ], { perContractSideFee: 0.59, liquidationPerContract: 2.50 });
+  assert.strictEqual(r.sessions[0].liquidatedContracts, 0);
+});
+
+// ── The clock, demoted to a fallback ────────────────────────────────────
+
+test('a row with NO client order id still falls back to the 15:55 window', () => {
+  // Every CSV row: the export has no such column. This is how 11-20 and 11-23 keep
+  // reconciling from an export rather than the feed.
+  const r = one([
+    row({ side: 'Sell', qty: 1, price: 7250.00, time: '2026-11-23 09:09:17', id: 'x' }),
+    row({ side: 'Buy',  qty: 1, price: 7269.00, time: '2026-11-23 15:55:03', id: 'y' }),
+  ]);
+  const s = r.sessions.find(x => x.sessionDate === '2026-11-23');
+  assert.strictEqual(s.liquidatedContracts, 1);
+  assert.strictEqual(s.liquidationFee, 2.50);
+  assert.strictEqual(s.liquidationRule, 'time-window');
+});
+
+test('a day with no liquidation at all records no rule', () => {
+  const r = one([
+    row({ side: 'Buy',  qty: 1, price: 7000, time: '2026-11-24 09:00:00', id: 'a' }),
+    row({ side: 'Sell', qty: 1, price: 7001, time: '2026-11-24 10:00:00', id: 'b' }),
+  ]);
+  const s = r.sessions.find(x => x.sessionDate === '2026-11-24');
+  assert.strictEqual(s.liquidatedContracts, 0);
+  assert.strictEqual(s.liquidationRule, null);
+});
+
+test('the prefix is configurable, and the acceptance numbers are unchanged', () => {
+  assert.strictEqual(oh.DEFAULT_LIQUIDATION_CLIENT_PREFIX, 'AMP_WebAPI_');
+  const r = oh.analyseFills([
+    feedFill({ orderId: 'a', side: 'Sell', qty: 1, price: 7250, fillTime: '2026-11-23 09:00:00',
+               clientOrderId: 'order_1_1' }),
+    feedFill({ orderId: 'b', side: 'Buy', qty: 1, price: 7251, fillTime: '2026-11-23 10:00:00',
+               clientOrderId: 'BROKER_X_1' }),
+  ], { perContractSideFee: 0.59, liquidationPerContract: 2.50, liquidationClientPrefix: 'BROKER_X_' });
+  assert.strictEqual(r.sessions[0].liquidatedContracts, 1);
+
+  // TVCM-49's acceptance, which must not move: sides x 0.59 + liquidated x 2.50.
+  const cents = (n) => Math.round(n * 100) / 100;
+  assert.strictEqual(cents(687 * 0.59 + 2 * 2.50), 410.33, '2026-11-20');
+  assert.strictEqual(cents(91 * 0.59 + 1 * 2.50), 56.19,  '2026-11-23');
+  assert.strictEqual(cents(342 * 0.59 + 0 * 2.50), 201.78, '2026-11-24');
+});

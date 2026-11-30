@@ -326,7 +326,9 @@ test('an AMP order becomes the same fill the CSV row would have produced', () =>
     orderId: '336625414', symbol: 'CME_MINI:MESZ2026', side: 'Sell',
     qty: 5, price: 7598.5,
     fillTime: '2026-11-15 17:10:00', sessionDate: '2026-11-16',
-    status: 'Filled', orderType: '', source: 'live-feed', line: 0,
+    // clientOrderId joined the shape in TVCM-54 and a CSV row carries it as null too, so
+    // the two paths still describe a trade identically. This order has none.
+    status: 'Filled', orderType: '', clientOrderId: null, source: 'live-feed', line: 0,
   });
 });
 
@@ -1249,4 +1251,23 @@ test('end to end: the real AMP FLAT payload yields a number, not the switch inst
     now: Date.now(), source: 'feed', accountGateShut: merged.accountGateShut });
   assert.strictEqual(title, '-$47.43');
   assert.ok(!/Switch TV/.test(title), 'the instruction must not appear while AMP is readable');
+});
+
+test('the feed carries the broker’s client order id through to the fill', () => {
+  // Without it the liquidation rule has nothing to read and silently falls back to the
+  // clock, which is the behaviour TVCM-54 is replacing.
+  const expr = lf.liveFeedExpression();
+  const at = expr.indexOf('const mapOrder');
+  assert.ok(at > 0);
+  assert.match(expr.slice(at, at + 400), /client_order_id/,
+    'the page expression must ship client_order_id');
+
+  const out = lf.ordersToFills([{
+    id: '365009031', symbol: 'CME_MINI:MESZ2026', side: 1, qty: 1, filledQty: 1,
+    avgPrice: 7269, cqgStatus: 'Filled', statusTime: '2026-11-23T21:55:03.975Z',
+    clientOrderId: 'AMP_WebAPI_df939952-990d-4f21-968a-7654d5267109',
+  }], { source: 'test' });
+  assert.strictEqual(out.fills.length, 1);
+  assert.strictEqual(out.fills[0].clientOrderId, 'AMP_WebAPI_df939952-990d-4f21-968a-7654d5267109');
+  assert.strictEqual(out.fills[0].fillTime, '2026-11-23 15:55:03', 'and the Chicago stamp is right');
 });

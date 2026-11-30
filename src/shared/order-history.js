@@ -55,6 +55,26 @@ const DEFAULT_LIQUIDATION_PER_CONTRACT = 2.50;
 const LIQUIDATION_WINDOW_START_MINUTE = 15 * 60 + 55;
 const LIQUIDATION_WINDOW_END_MINUTE   = 16 * 60;
 
+/**
+ * What AMP stamps on an order its OWN back office placed.
+ *
+ * TVCM-51 attempt 5 settled the question the comment above could only guess at. Across
+ * all 893 filled orders in AMP's 1,411-row history, `client_order_id` splits three ways:
+ * 889 are `order_<epoch>_<n>` (Jim, through TradingView), 2 are `CQG_<id>` (ordinary
+ * 09:32 fills on 2026-11-27), and exactly 2 begin `AMP_WebAPI_` — which are PRECISELY
+ * the two statement-proven liquidations, 2 for 2 with no false positives:
+ *
+ *   357767340  AMP_WebAPI_8d2dad4c-...  Buy 2 @ 6971.50  2026-11-20 15:55:02 CT
+ *   365009031  AMP_WebAPI_df939952-...  Buy 1 @ 7269.00  2026-11-23 15:55:03 CT
+ *
+ * So the rule is a fact rather than an inference. Two things it fixes that the clock
+ * could not: Jim squaring up at 15:55 is no longer charged $2.50 a contract he does not
+ * owe, and a liquidation at any OTHER time — an early-close day, for instance — is no
+ * longer missed. The `CQG_` pair is why the rule is this specific prefix and not merely
+ * "not `order_`".
+ */
+const DEFAULT_LIQUIDATION_CLIENT_PREFIX = 'AMP_WebAPI_';
+
 /** The hour (America/Chicago) at which one trading session ends and the next begins. */
 const SESSION_ROLLOVER_HOUR = 17;
 
@@ -178,6 +198,10 @@ function parseOrderHistoryCsv(text, options) {
       sessionDate: stamp.hour >= SESSION_ROLLOVER_HOUR ? nextDay(stamp.date) : stamp.date,
       status:      iStatus >= 0 ? f[iStatus] : '',
       orderType:   iType >= 0 ? f[iType] : '',
+      // Always null from a CSV: the export has no client-order-id column. Carried anyway
+      // so a feed fill and an export fill stay structurally identical — and so the
+      // liquidation rule's fallback to the clock is explicit rather than accidental.
+      clientOrderId: null,
       source:      sourceName,
       line:        lineNo,
     });
@@ -486,6 +510,22 @@ function inLiquidationWindow(fillTime) {
 }
 
 /**
+ * Which rule, if any, says this fill is the broker flattening the book — and which one
+ * fired, so a day's fees can be explained rather than merely asserted.
+ *
+ * A row that carries a client order id is judged on THAT ALONE: the broker has told us
+ * who placed it and the clock adds nothing. A row without one — every CSV row, since the
+ * export has no such column — falls back to the 15:55-16:00 window.
+ */
+function liquidationRuleFor(fill, clientPrefix) {
+  const coid = fill && fill.clientOrderId;
+  if (coid !== null && coid !== undefined && String(coid) !== '') {
+    return String(coid).startsWith(clientPrefix) ? 'client-order-id' : null;
+  }
+  return inLiquidationWindow(fill && fill.fillTime) ? 'time-window' : null;
+}
+
+/**
  * How many contracts a fill CLOSED, given the position held just before it.
  *
  * Only the closing part counts: a 15:55 buy of 5 against a short 3 closes three
@@ -544,6 +584,8 @@ function analyseFills(inputFills, options) {
   const rate = opts.perContractSideFee == null ? DEFAULT_PER_CONTRACT_SIDE_FEE : opts.perContractSideFee;
   const liqRate = opts.liquidationPerContract == null
     ? DEFAULT_LIQUIDATION_PER_CONTRACT : opts.liquidationPerContract;
+  const liqPrefix = opts.liquidationClientPrefix == null
+    ? DEFAULT_LIQUIDATION_CLIENT_PREFIX : opts.liquidationClientPrefix;
   const skipped = opts.skipped || [];
   const errors = opts.errors || [];
 
@@ -571,11 +613,16 @@ function analyseFills(inputFills, options) {
   // just BEFORE each fill and this is the only place it is known.
   const positionAfter = new Map();
   const liquidated = new Map();
+  const liquidationRule = new Map();
   let running = 0;
   for (const f of fills) {
-    if (inLiquidationWindow(f.fillTime)) {
+    const rule = liquidationRuleFor(f, liqPrefix);
+    if (rule) {
       const closed = contractsClosedBy(f, running);
-      if (closed > 0) liquidated.set(f.sessionDate, (liquidated.get(f.sessionDate) || 0) + closed);
+      if (closed > 0) {
+        liquidated.set(f.sessionDate, (liquidated.get(f.sessionDate) || 0) + closed);
+        liquidationRule.set(f.sessionDate, rule);
+      }
     }
     running += (f.side === 'Buy' ? 1 : -1) * f.qty;
     positionAfter.set(f.sessionDate, running);
@@ -601,9 +648,10 @@ function analyseFills(inputFills, options) {
       avgSell:               a.sells > 0 ? a.sellNotional / a.sells : null,
       grossPnl,
       contractSides,
-      /** Contracts AMP closed itself at the 15:55 CT cutoff, and what it billed for them. */
+      /** Contracts AMP closed itself, what it billed, and which rule identified them. */
       liquidatedContracts,
       liquidationFee,
+      liquidationRule: liquidationRule.get(sessionDate) || null,
       variableFees,
       fees,
       netPnl:                toCents(grossPnl - fees),
@@ -649,9 +697,9 @@ function sessionSummary(result, sessionDate) {
 module.exports = {
   MES_POINT_VALUE,
   DEFAULT_PER_CONTRACT_SIDE_FEE,
-  DEFAULT_LIQUIDATION_PER_CONTRACT,
+  DEFAULT_LIQUIDATION_PER_CONTRACT, DEFAULT_LIQUIDATION_CLIENT_PREFIX,
   LIQUIDATION_WINDOW_START_MINUTE, LIQUIDATION_WINDOW_END_MINUTE,
-  inLiquidationWindow, contractsClosedBy,
+  inLiquidationWindow, liquidationRuleFor, contractsClosedBy,
   SESSION_ROLLOVER_HOUR,
   REQUIRED_COLUMNS,
   splitCsvLine,

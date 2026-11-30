@@ -382,6 +382,8 @@ function ordersToFills(orders, options) {
       sessionDate: sessionDateForEpoch(Date.parse(String(o.statusTime))),
       status:      o.cqgStatus ? String(o.cqgStatus) : 'Filled',
       orderType:   '',
+      // Carried so the fee model can tell AMP's own flattening from Jim's own trade.
+      clientOrderId: o.clientOrderId == null ? null : String(o.clientOrderId),
       source,
       line:        0,
     });
@@ -875,6 +877,9 @@ function liveFeedExpression() {
       id: o.id, symbol: o.symbol, side: o.side,
       qty: o.qty, filledQty: o.filledQty, avgPrice: o.avgPrice,
       cqgStatus: o.cqg_status,
+      // Who placed it. AMP stamps its own back-office orders AMP_WebAPI_<uuid>, which is
+      // how a broker liquidation is identified rather than guessed from the clock.
+      clientOrderId: o.client_order_id == null ? null : String(o.client_order_id),
       statusTime: o.extra ? o.extra.status_utc_time : null,
     });
 
