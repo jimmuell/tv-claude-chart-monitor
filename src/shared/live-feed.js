@@ -60,6 +60,12 @@ const NUMERIC_ORDER_FIELDS = ['side', 'filledQty', 'avgPrice'];
  * ignore: TradingView's Broker API returns an **unsigned** `qty` plus a separate `side`
  * (1 Buy / -1 Sell), so a short of 10 arrives as `{qty: 10, side: -1}`.
  *
+ * **`side` is required only while the quantity is not zero** (TVCM-54). AMP reports FLAT
+ * as a row that still exists with the quantity zeroed — `{qty: 0, side: null}`, read live
+ * on 2026-11-30 — and a flat position genuinely has no side. TVCM-53 refused that row,
+ * which hard-fails the read: the menu bar would have said "⚠ Switch TV to AMP Live"
+ * while TradingView WAS on AMP Live. Zero is zero whichever way you did not point.
+ *
  * There was no position shape check at all until TVCM-53 — executions and orders were
  * refused when a required field went missing, positions were read hopefully — which is
  * exactly why a dropped field went unnoticed (TVCM-52 §3.4).
@@ -205,7 +211,11 @@ function detectPositionShape(positions) {
   const badTypes = new Set();
   for (const p of sample) {
     if (!p || typeof p !== 'object') { badTypes.add('<position>'); continue; }
+    // A flat row carries no direction and needs none: nothing downstream reads the sign
+    // of zero. Only `side` is excused — `qty` itself must still be a readable number.
+    const flat = typeof p.qty === 'number' && p.qty === 0;
     for (const f of REQUIRED_POSITION_FIELDS) {
+      if (flat && f === 'side') continue;
       if (!(f in p) || p[f] === null || p[f] === undefined) { missing.add(f); continue; }
       if (NUMERIC_POSITION_FIELDS.includes(f) && typeof p[f] !== 'number') badTypes.add(f);
     }

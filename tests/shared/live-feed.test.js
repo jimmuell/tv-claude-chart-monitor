@@ -14,6 +14,9 @@ const path   = require('path');
 
 const lf = require(path.join(__dirname, '../../src/shared/live-feed.js'));
 const { analyseFills } = require(path.join(__dirname, '../../src/shared/order-history.js'));
+// TVCM-54 drives the whole path — feed, merge, menu bar — from one real AMP payload.
+const { mergePnl, mergedToImportState } = require(path.join(__dirname, '../../src/shared/pnl-merge.js'));
+const { trayTitle } = require(path.join(__dirname, '../../src/shared/tray-title.js'));
 const { brokerAvailability, detectExecutionShape, executionsToFills,
         analyseExecutions, liveFeedExpression,
         REQUIRED_EXECUTION_FIELDS } = lf;
@@ -1135,4 +1138,115 @@ test('the unfixed sign would have broken that anchor — pinned', () => {
   const wrong = lf.anchorFills(fills, +5);
   assert.strictEqual(wrong.anchored, false, 'it refuses — the safe failure, but still a failure');
   assert.match(wrong.reason, /never reaches a session that starts from a flat position/);
+});
+
+// ── TVCM-54: AMP reports FLAT as a present row, and flat has no side ─────
+//
+// TVCM-53 added the position shape check positions never had, and got the flat case
+// wrong. Its "a flat account proves nothing" test covered an EMPTY ARRAY. AMP does not
+// send an empty array — it sends a row that still exists with the quantity zeroed:
+//
+//   {"symbol":"CME_MINI:MESZ2026","qty":0,"side":null,"profit":-46.25,"openCount":0}
+//
+// Read live on 2026-11-30 at 11:33 CT with Jim flat on AMP. The check rejected it for
+// having no `side`, which hard-fails the read — so the menu bar would have said
+// "⚠ Switch TV to AMP Live" while TradingView WAS on AMP Live: no number, and a
+// confidently wrong instruction (TVCM-51 attempt 5 §4.1).
+//
+// A flat position genuinely has no side. Zero is zero whichever way you did not point.
+
+/** The real AMP row, verbatim, as positions() returned it while flat. */
+const AMP_FLAT = { symbol: 'CME_MINI:MESZ2026', qty: 0, side: null, profit: -46.25, openCount: 0 };
+
+test('a flat row is valid with no side — sign is moot at zero', () => {
+  const r = lf.detectPositionShape([AMP_FLAT]);
+  assert.strictEqual(r.ok, true, 'AMP’s own flat row must be readable');
+  assert.deepStrictEqual(r.missing, []);
+  assert.strictEqual(r.empty, false, 'the row is present — this is not the empty case');
+  assert.strictEqual(lf.sumPositionQty([AMP_FLAT]), 0);
+});
+
+test('side is still REQUIRED the moment the quantity is not zero', () => {
+  // The whole point of TVCM-53: an open position whose direction cannot be read is
+  // refused rather than guessed at as a long.
+  const open = lf.detectPositionShape([{ symbol: 'X', qty: 5, side: null }]);
+  assert.strictEqual(open.ok, false);
+  assert.deepStrictEqual(open.missing, ['side']);
+  assert.strictEqual(lf.detectPositionShape([{ symbol: 'X', qty: 5 }]).ok, false, 'absent too');
+  assert.strictEqual(lf.detectPositionShape([{ symbol: 'X', qty: -5, side: null }]).ok, false, 'short too');
+  // And a readable one still works, with the sign applied.
+  assert.strictEqual(lf.detectPositionShape([{ symbol: 'X', qty: 10, side: -1 }]).ok, true);
+  assert.strictEqual(lf.sumPositionQty([{ symbol: 'X', qty: 10, side: -1 }]), -10);
+});
+
+test('a flat row mixed with an open one is judged on the open one', () => {
+  assert.strictEqual(lf.detectPositionShape([AMP_FLAT, { symbol: 'Y', qty: 3, side: null }]).ok, false);
+  assert.strictEqual(lf.detectPositionShape([AMP_FLAT, { symbol: 'Y', qty: 3, side: 1 }]).ok, true);
+  assert.strictEqual(lf.sumPositionQty([AMP_FLAT, { symbol: 'Y', qty: 3, side: 1 }]), 3);
+});
+
+test('a non-numeric side on an OPEN row is still a bad type', () => {
+  assert.deepStrictEqual(lf.detectPositionShape([{ qty: 5, side: 'sell' }]).badTypes, ['side']);
+  // ...and on a flat row it is simply ignored, because nothing depends on it.
+  assert.strictEqual(lf.detectPositionShape([{ qty: 0, side: 'sell' }]).ok, true);
+});
+
+test('the regression is pinned: the real flat row must never hard-fail again', () => {
+  // The exact guard the reader applies.
+  const sh = lf.detectPositionShape([AMP_FLAT]);
+  assert.strictEqual(!sh.ok && !sh.empty, false,
+    'a flat AMP account would blank the menu bar and tell Jim to switch to the broker he is on');
+});
+
+test('end to end: the real AMP FLAT payload yields a number, not the switch instruction', () => {
+  // The whole path TVCM-51 attempt 5 proved broken, in one test: payload -> shape check
+  // -> analyseFeed -> anchorFills -> merge -> tray title. The POSITION ROW is the real
+  // one measured on AMP at 2026-11-30 11:33 CT; the orders are synthetic, because this
+  // repo keeps no real trade rows (see tests/shared/order-history.test.js).
+  const ampFlatPayload = {
+    brokerId: 'amp', account: '1877382',
+    positions: [{ symbol: 'CME_MINI:MESZ2026', qty: 0, side: null, profit: -46.25, openCount: 0 }],
+    positionsAvailable: true,
+    balances: { accountBalance: 31.72, prevDayBalance: 77.97, brokerPl: -46.25, ote: 0, currency: 'USD' },
+    orders: [], ordersAvailable: true,
+    ordersHistory: [
+      { id: '1', symbol: 'CME_MINI:MESZ2026', side: -1, qty: 1, filledQty: 1, avgPrice: 7000,
+        cqgStatus: 'Filled', statusTime: '2026-11-30T15:00:00.000Z' },
+      { id: '2', symbol: 'CME_MINI:MESZ2026', side: 1, qty: 1, filledQty: 1, avgPrice: 7009.25,
+        cqgStatus: 'Filled', statusTime: '2026-11-30T15:30:00.000Z' },
+    ],
+    historyAvailable: true, historyTotal: 2, historyTruncated: false,
+    executions: [], executionsAvailable: true,
+  };
+
+  // 1. the shape check must pass on a flat row
+  assert.strictEqual(lf.detectPositionShape(ampFlatPayload.positions).ok, true);
+
+  // 2. the feed prices it, and the anchor accepts a flat book
+  const feed = lf.analyseFeed(ampFlatPayload, { perContractSideFee: 0.59 });
+  const anchored = lf.anchorFills(feed.fills, lf.sumPositionQty(ampFlatPayload.positions), {
+    historyTruncated: false, currentSession: '2026-11-30',
+  });
+  assert.strictEqual(anchored.anchored, true, 'a flat book is the easiest thing to anchor to');
+
+  const priced = analyseFills(anchored.fills, { perContractSideFee: 0.59 });
+  const s = priced.sessions.find(x => x.sessionDate === '2026-11-30');
+  assert.strictEqual(s.grossPnl, -46.25, "AMP's own accountBalance - prevDayBalance");
+  assert.strictEqual(s.netPnl, -47.43);
+
+  // 3. the merge must NOT read this as a shut account gate
+  const merged = mergePnl({
+    feed: { mode: 'live', brokerId: 'amp', available: true, state: 'ok', errorCode: null,
+            reason: null, switchHint: null, currentSession: '2026-11-30', readAt: Date.now(),
+            session: { ...s, roundTrips: s.contractSides / 2 }, fallbackSession: null, warn: false },
+    csv: null, now: Date.now(), mode: 'live',
+  });
+  assert.strictEqual(merged.accountGateShut, false, 'flat is not a shut gate');
+  assert.strictEqual(merged.source, 'feed');
+
+  // 4. and the menu bar shows the number
+  const title = trayTitle(mergedToImportState(merged, null, {}), {
+    now: Date.now(), source: 'feed', accountGateShut: merged.accountGateShut });
+  assert.strictEqual(title, '-$47.43');
+  assert.ok(!/Switch TV/.test(title), 'the instruction must not appear while AMP is readable');
 });
