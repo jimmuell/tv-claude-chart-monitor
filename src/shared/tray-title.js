@@ -167,6 +167,25 @@ function connectionNote(opts) {
   return null;
 }
 
+/**
+ * The short menu-bar instruction when TVCM cannot read any account at all.
+ *
+ * On 2026-11-30 this state put "Fri 11/13 +$903.31 ⚠" on the menu bar — the newest day
+ * in an export a fortnight old. It was labelled and marked, so not a lie, but it filled
+ * the one place Jim glances at mid-trade with a figure that could not answer the only
+ * question that mattered: which account is TradingView on? (TVCM-51 attempt 3, TVCM-53.)
+ *
+ * Kept short because this is a menu bar, not a dialog — "TV" for TradingView. The whole
+ * sentence, in the gate's own mode-aware words, is in the tooltip.
+ */
+function gateInstruction(opts) {
+  const o = opts || {};
+  const want = o.paperMode ? 'Paper' : 'AMP Live';
+  if (o.gateState === 'absent')  return `Connect ${want}`;
+  if (o.gateState === 'unknown') return 'Unknown broker';
+  return `Switch TV to ${want}`;
+}
+
 /** The labels that go in front of the number: profile first, then account. */
 function titlePrefix(opts) {
   return (opts.isTestProfile ? TEST_PREFIX : '') + (opts.paperMode ? PAPER_PREFIX : '');
@@ -199,6 +218,12 @@ function trayTitle(state, options) {
   const prefix = titlePrefix(opts);
   const failed = hasFailedImport(state);
 
+  // No account can be read. Not a dash and never another day's money: the one thing
+  // worth the space is what to do about it (TVCM-53).
+  if (opts.accountGateShut) {
+    return `${prefix}${STALE_MARKER.trim()} ${gateInstruction(opts)}`;
+  }
+
   // Nothing good to fall back on. The dash already says "do not act on this", but the
   // marker distinguishes "nothing imported yet" from "the import is broken".
   if (!state || !state.session || state.importedAt == null) {
@@ -222,6 +247,8 @@ function trayTitle(state, options) {
  */
 function trayTitleColoured(state, options) {
   const plain = trayTitle(state, options);
+  // An instruction has no P&L to be green or red about.
+  if (options && options.accountGateShut) return plain;
   if (!state || !state.session || state.importedAt == null) return plain;
   const colour = ansiFor(state.session.netPnl);
   return colour ? `${colour}${plain}${ANSI.reset}` : plain;
@@ -265,6 +292,19 @@ function crossCheckLine(check) {
 function trayTooltip(state, options) {
   const opts = options || {};
   const now = opts.now == null ? Date.now() : Number(opts.now);
+
+  // The account gate is shut: say so, say why, and say what to do. Deliberately before
+  // every other branch, so no stale figure can reach the tooltip either (TVCM-53).
+  if (opts.accountGateShut) {
+    const head = (opts.isTestProfile ? 'TEST PROFILE — ' : '') + (opts.paperMode ? 'PAPER — ' : '');
+    return [
+      head + 'No account is being read',
+      opts.feedReason || 'TradingView is not on the account TVCM is set to read',
+      opts.switchHint || null,
+      'No figure is shown because none would be this account\u2019s.',
+    ].filter(Boolean).join('\n');
+  }
+
   if (!state || !state.session || state.importedAt == null) {
     const head = (opts.isTestProfile ? 'TEST PROFILE — ' : '') + (opts.paperMode ? 'PAPER — ' : '');
     // An attempt that failed must not be reported as "nothing has happened yet".
@@ -335,7 +375,7 @@ function trayTooltip(state, options) {
 }
 
 module.exports = {
-  NO_DATA_TITLE, STALE_MARKER, TEST_PREFIX, PAPER_PREFIX, LIVE_FAULT_CODES,
+  NO_DATA_TITLE, STALE_MARKER, TEST_PREFIX, PAPER_PREFIX, LIVE_FAULT_CODES, gateInstruction,
   DEFAULT_STALE_MINUTES, MAX_TOOLTIP_REASON, ANSI,
   formatNet, ansiFor, isStale, hasFailedImport, shortReason, titlePrefix, sourceLabel, crossCheckLine,
   dayLabel, daysBetween, fallbackNote, connectionNote, clockAt,

@@ -180,14 +180,20 @@ test('a read error does not drop the feed instantly — it goes stale like anyth
 
 // ── The account gate reaches the merged state ─────────────────────────────
 
-test('an account mismatch warns and keeps the feed out of the number entirely', () => {
+test('an account mismatch warns and keeps BOTH sources out of the number', () => {
+  // Superseded in TVCM-53: this used to assert `source === 'csv'`, i.e. the export
+  // supplied a day while the account could not be read at all. That is what put
+  // "Fri 11/13 +$903.31 ⚠" on the menu bar on 2026-11-30 with a fortnight-old figure.
+  // The feed was always kept out; now the export is too.
   const m = mergePnl({
     feed: feed({ available: false, session: null, readAt: null, state: 'mismatch', warn: true,
                  errorCode: 'TVCM-LF-ACCOUNT-MISMATCH',
                  reason: 'TradingView is on Paper Trading but Paper mode is off',
                  switchHint: 'Turn Paper mode on, or switch TradingView to AMP Live.' }),
     csv: csv(), now: CT_OPEN });
-  assert.strictEqual(m.source, 'csv');
+  assert.strictEqual(m.source, 'none');
+  assert.strictEqual(m.session, null);
+  assert.strictEqual(m.accountGateShut, true);
   assert.strictEqual(m.warn, true);
   assert.strictEqual(m.errorCode, 'TVCM-LF-ACCOUNT-MISMATCH');
   assert.match(m.errorMessage, /Paper mode/);
@@ -580,4 +586,103 @@ test('the first fill of the new session takes the number straight off the fallba
   assert.strictEqual(before.isFallback, true);
   assert.strictEqual(after.session.sessionDate, '2026-11-17');
   assert.strictEqual(after.isFallback, false, 'and the marking goes with it');
+});
+
+// ── TVCM-53: a shut account gate must not show another day's money ──────
+//
+// Measured 2026-11-30 (TVCM-51 attempt 3): TradingView was on Paper Trading with Paper
+// mode off, so TVCM could read no account at all — and the menu bar showed
+// "Fri 11/13 +$903.31 ⚠", the newest day in the CSV export. It is labelled with its day
+// and marked, so it is not strictly a lie, but it is a fortnight-old figure occupying
+// the one place Jim glances at mid-trade, and it says nothing about the one thing he
+// needs to do. When TVCM cannot read the account, the answer is the instruction.
+
+/** A feed reading with the account gate shut, as brokerAvailability() produces it. */
+const gateShut = (over) => ({
+  mode: 'live', brokerId: 'paper', account: '7151291',
+  available: false, state: 'mismatch',
+  reason: 'TradingView is on Paper Trading but Paper mode is off',
+  switchHint: 'Turn Paper mode on, or switch TradingView to AMP Live.',
+  session: null, fallbackSession: null, currentSession: '2026-11-30',
+  errorCode: 'TVCM-LF-ACCOUNT-MISMATCH', errorMessage: 'TradingView is on Paper Trading but Paper mode is off',
+  readAt: null, lastAttemptAt: Date.parse('2026-11-30T16:47:00Z'), warn: true, ...over,
+});
+
+/** An export holding a fortnight-old day, exactly as Jim's does. */
+const staleCsv = {
+  session: { sessionDate: '2026-11-13', netPnl: 903.31, grossPnl: 1296.25, fees: 392.94,
+             contractSides: 666, roundTrips: 333, openPositionAtEnd: 0 },
+  isFallback: false, currentSession: '2026-11-30',
+  importedAt: Date.parse('2026-11-30T14:46:00Z'), fileName: 'amp-order-history-all.csv',
+  errorCode: null, errorMessage: null,
+};
+
+test('a shut gate shows no session at all, from either source', () => {
+  const m = mergePnl({ feed: gateShut(), csv: staleCsv, now: Date.now(), mode: 'live' });
+  assert.strictEqual(m.accountGateShut, true);
+  assert.strictEqual(m.session, null, 'a fortnight-old day is not an answer to "which account"');
+  assert.strictEqual(m.source, 'none');
+  assert.strictEqual(m.errorCode, 'TVCM-LF-ACCOUNT-MISMATCH');
+  assert.strictEqual(m.warn, true);
+  assert.match(m.switchHint, /Paper mode on|AMP Live/);
+});
+
+test('the feed’s own fallback day is suppressed too, not just the export’s', () => {
+  const withFallback = gateShut({
+    fallbackSession: { sessionDate: '2026-11-27', netPnl: 12, grossPnl: 13, fees: 1,
+                       contractSides: 2, roundTrips: 1, openPositionAtEnd: 0 },
+  });
+  const m = mergePnl({ feed: withFallback, csv: staleCsv, now: Date.now(), mode: 'live' });
+  assert.strictEqual(m.session, null);
+  assert.strictEqual(m.source, 'none');
+});
+
+test('it fires in both directions, and the wording follows the mode', () => {
+  // live mode, TradingView on paper
+  const a = mergePnl({ feed: gateShut(), csv: staleCsv, now: Date.now(), mode: 'live' });
+  assert.strictEqual(a.accountGateShut, true);
+  assert.match(a.switchHint, /switch TradingView to AMP Live/i);
+  // paper mode, TradingView on AMP — the mirror image
+  const b = mergePnl({
+    feed: gateShut({ mode: 'paper', brokerId: 'amp',
+      reason: 'TradingView is on AMP Live but Paper mode is on',
+      switchHint: 'Turn Paper mode off, or switch TradingView to Paper Trading.' }),
+    csv: staleCsv, now: Date.now(), mode: 'paper',
+  });
+  assert.strictEqual(b.accountGateShut, true);
+  assert.strictEqual(b.session, null);
+  assert.match(b.switchHint, /switch TradingView to Paper Trading/i);
+});
+
+test('no broker and an unrecognised broker are shut gates as well', () => {
+  for (const [state, code] of [['absent', 'TVCM-LF-NO-BROKER'], ['unknown', 'TVCM-LF-UNKNOWN-BROKER']]) {
+    const m = mergePnl({ feed: gateShut({ state, errorCode: code }), csv: staleCsv,
+                         now: Date.now(), mode: 'live' });
+    assert.strictEqual(m.accountGateShut, true, state);
+    assert.strictEqual(m.session, null, state);
+  }
+});
+
+test('BAR REPLAY is not a shut gate — it is a state, and it keeps the export', () => {
+  // brokerAvailability gives replay no errorCode and no warning on purpose: it is normal,
+  // not a fault, and nothing is wrong with the day the export is showing.
+  const replay = gateShut({ state: 'replay', errorCode: null, errorMessage: null, warn: false,
+    reason: 'not available in replay — TradingView is in Bar Replay',
+    switchHint: 'Leave Bar Replay to resume the live feed.' });
+  const m = mergePnl({ feed: replay, csv: staleCsv, now: Date.now(), mode: 'live' });
+  assert.strictEqual(m.accountGateShut, false);
+  assert.ok(m.session, 'the export still answers in replay');
+  assert.strictEqual(m.session.sessionDate, '2026-11-13');
+});
+
+test('a healthy gate is untouched by any of this', () => {
+  const ok = { mode: 'live', brokerId: 'amp', available: true, state: 'ok', errorCode: null,
+    reason: null, switchHint: null, currentSession: '2026-11-30', readAt: Date.now(),
+    session: { sessionDate: '2026-11-30', netPnl: 50, grossPnl: 52, fees: 2,
+               contractSides: 4, roundTrips: 2, openPositionAtEnd: 0 },
+    fallbackSession: null, warn: false };
+  const m = mergePnl({ feed: ok, csv: staleCsv, now: Date.now(), mode: 'live' });
+  assert.strictEqual(m.accountGateShut, false);
+  assert.strictEqual(m.source, 'feed');
+  assert.strictEqual(m.session.netPnl, 50);
 });

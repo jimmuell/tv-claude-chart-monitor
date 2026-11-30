@@ -483,6 +483,12 @@ export interface MergedPnlState {
   feedReason:         string | null;
   switchHint:         string | null;
   pastSessionsSource: 'ledger+csv' | 'csv' | null;
+  /** True when no account can be read, so no figure is shown and the instruction is. */
+  accountGateShut: boolean;
+  /** Which gate state shut it — 'mismatch', 'absent' or 'unknown'. Null when open. */
+  gateState: string | null;
+  /** TradingView's broker, so the instruction can name what to switch away from. */
+  feedBrokerId: string | null;
   errorCode:          string | null;
   errorMessage:       string | null;
   warn:               boolean;

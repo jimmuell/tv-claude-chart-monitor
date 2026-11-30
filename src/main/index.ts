@@ -687,6 +687,10 @@ type TrayTitleOpts = {
   /** Paper only: the reset lines and the subtotals either side of them (TVCM-50). */
   paperResets?: string[];
   paperSegments?: import('../shared/types').PaperSegmentSubtotal[];
+  /** No account can be read at all: show the instruction, never another day (TVCM-53). */
+  accountGateShut?: boolean;
+  gateState?: string | null;
+  feedBrokerId?: string | null;
 };
 const { trayTitleColoured, trayTooltip } = sharedModule('tray-title.js') as {
   trayTitleColoured: (s: OrderImportState | null, o?: TrayTitleOpts) => string;
@@ -990,6 +994,11 @@ function refreshTrayTitle(): void {
     // refuses them in live mode anyway, so this is the second of two guards (TVCM-50).
     paperResets:   (merged.session as any)?.paperResets ?? [],
     paperSegments: (merged.session as any)?.paperSegments ?? [],
+    // When the gate is shut the title and tooltip carry the instruction instead of a
+    // figure from a day that cannot speak for this account (TVCM-53).
+    accountGateShut: (merged as any).accountGateShut === true,
+    gateState:       (merged as any).gateState ?? null,
+    feedBrokerId:    (merged as any).feedBrokerId ?? null,
   };
   try {
     // monospacedDigit stops the title's width jittering as the number changes.

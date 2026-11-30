@@ -848,3 +848,67 @@ test('reset lines never reach a LIVE tooltip', () => {
   });
   assert.ok(!/reset/i.test(tip));
 });
+
+// ── TVCM-53: when the account cannot be read, say what to do ────────────
+
+/** The import state as mergedToImportState() builds it with the gate shut: no session. */
+const NO_SESSION = { session: null, isFallback: false, currentSession: '2026-11-30',
+                     importedAt: null, errorCode: 'TVCM-LF-ACCOUNT-MISMATCH',
+                     errorMessage: 'TradingView is on Paper Trading but Paper mode is off' };
+
+const shutOpts = (over) => ({
+  now: Date.parse('2026-11-30T16:47:00Z'),
+  accountGateShut: true, gateState: 'mismatch', paperMode: false,
+  feedBrokerId: 'paper',
+  feedReason: 'TradingView is on Paper Trading but Paper mode is off',
+  switchHint: 'Turn Paper mode on, or switch TradingView to AMP Live.', ...over,
+});
+
+test('the menu bar says what to do instead of showing a fortnight-old day', () => {
+  const title = tt.trayTitle(NO_SESSION, shutOpts());
+  assert.match(title, /Switch TV to AMP Live/);
+  assert.match(title, /⚠/);
+  // The thing this exists to stop.
+  assert.ok(!/11\/13/.test(title), 'no other day may appear');
+  assert.ok(!/\$/.test(title), 'and no figure at all');
+  // The coloured form must not crash or tint an instruction.
+  assert.strictEqual(tt.trayTitleColoured(NO_SESSION, shutOpts()), title);
+});
+
+test('the wording mirrors when TVCM is the one on paper', () => {
+  const title = tt.trayTitle(NO_SESSION, shutOpts({
+    paperMode: true, feedBrokerId: 'amp',
+    feedReason: 'TradingView is on AMP Live but Paper mode is on',
+    switchHint: 'Turn Paper mode off, or switch TradingView to Paper Trading.' }));
+  assert.match(title, /Switch TV to Paper/);
+  assert.match(title, /PAPER/, 'the mode TVCM is in is still on the face of it');
+  assert.ok(!/\$/.test(title));
+});
+
+test('no broker and an unknown broker get their own words', () => {
+  assert.match(tt.trayTitle(NO_SESSION, shutOpts({ gateState: 'absent', feedBrokerId: null })),
+    /Connect AMP Live/);
+  assert.match(tt.trayTitle(NO_SESSION, shutOpts({ gateState: 'absent', paperMode: true, feedBrokerId: null })),
+    /Connect Paper/);
+  assert.match(tt.trayTitle(NO_SESSION, shutOpts({ gateState: 'unknown', feedBrokerId: 'weird' })),
+    /Unknown broker/);
+});
+
+test('the tooltip carries the whole instruction and no stale money', () => {
+  const tip = tt.trayTooltip(NO_SESSION, shutOpts());
+  assert.match(tip, /TradingView is on Paper Trading but Paper mode is off/);
+  assert.match(tip, /Turn Paper mode on, or switch TradingView to AMP Live/);
+  assert.match(tip, /No account is being read/i);
+  assert.ok(!/903\.31|11\/13/.test(tip), 'no figure from another day');
+});
+
+test('with the gate open nothing above applies', () => {
+  const normal = {
+    session: { sessionDate: '2026-11-30', netPnl: 50, grossPnl: 52, fees: 2,
+               contractSides: 4, roundTrips: 2, openPositionAtEnd: 0 },
+    isFallback: false, currentSession: '2026-11-30',
+    importedAt: Date.parse('2026-11-30T16:47:00Z'), errorCode: null, errorMessage: null };
+  const opts = { now: Date.parse('2026-11-30T16:47:00Z'), source: 'feed', accountGateShut: false };
+  assert.strictEqual(tt.trayTitle(normal, opts), '+$50.00');
+  assert.ok(!/Switch TV/.test(tt.trayTooltip(normal, opts)));
+});

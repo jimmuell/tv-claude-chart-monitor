@@ -75,6 +75,23 @@ function mergePnl(input) {
   const currentSession = (feed && feed.currentSession)
     || (csvState && csvState.currentSession) || null;
 
+  /**
+   * The account gate is SHUT and it is a fault: TradingView's broker is not the one TVCM
+   * is set to read, or there is none, or it is one TVCM does not know. No account can be
+   * read at all, so neither source may supply a session.
+   *
+   * On 2026-11-30 the menu bar showed "Fri 11/13 +$903.31 ⚠" in this state — the newest
+   * day in an export a fortnight old. It is labelled and marked, so it is not a lie, but
+   * it occupies the one place Jim glances at mid-trade and says nothing about the one
+   * thing he has to do. When TVCM cannot read the account, the answer is the instruction
+   * (TVCM-51 attempt 3, TVCM-53).
+   *
+   * Bar Replay is deliberately excluded: `brokerAvailability` gives it no error code and
+   * no warning because it is a normal state, not a fault, and nothing is wrong with the
+   * day the export is showing.
+   */
+  const accountGateShut = !!(feed && feed.available === false && feed.errorCode);
+
   const stale = !!(feed && feed.session && !feedUsable(feed, now, staleMinutes));
   const feedOk = !modeMismatch && !!feed && feed.available !== false && feed.readAt != null;
   const feedCurrent = (feedOk && feedUsable(feed, now, staleMinutes)
@@ -148,7 +165,10 @@ function mergePnl(input) {
 
   // --- choose the session ----------------------------------------------------
   let session = null, source = 'none', isFallback = false, asOf = null, lastKnown = false;
-  if (disagreement) {
+  if (accountGateShut) {
+    // Nothing is chosen. Every branch below would hand back a day from a source that
+    // cannot speak for the account TVCM is pointed at.
+  } else if (disagreement) {
     session = csvCurrent; source = 'csv'; asOf = csvState.importedAt;
   } else if (feedCurrent) {
     session = feedCurrent; source = 'feed'; asOf = feed.readAt;
@@ -194,6 +214,12 @@ function mergePnl(input) {
     disagreement,
     /** True when the number is the feed's last reading for today, not a live one. */
     lastKnown,
+    /** True when no account can be read, so no figure is shown and the instruction is. */
+    accountGateShut,
+    /** Which gate state shut it — 'mismatch', 'absent' or 'unknown'. Null when open. */
+    gateState: accountGateShut ? (feed.state || null) : null,
+    /** TradingView's broker, so the instruction can name what to switch away from. */
+    feedBrokerId: feed ? feed.brokerId ?? null : null,
     /** True when an export also has today and says something different — information only. */
     exportDiffers,
     feedStale:    stale,
