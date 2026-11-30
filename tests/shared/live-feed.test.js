@@ -1001,3 +1001,138 @@ test('the prices that survive the drop are the ones AMP itself reports', () => {
   assert.strictEqual(priced.sessions[0].grossPnl, 100.00);   // 10 pts x 2 x $5
   assert.strictEqual(priced.sessions[0].openPositionAtEnd, 0);
 });
+
+// ── TVCM-53: the broker's position has a SIDE, and TVCM never read it ────
+//
+// TradingView's Broker API returns a position as an UNSIGNED `qty` plus a separate
+// `side` (1 Buy / -1 Sell). TVCM's page expression mapped only `qty`, so a short of 10
+// read as +10. Measured live on 2026-11-30 while Jim was short 10 on paper: TVCM's own
+// ledger said -10, the broker was read as +10, and a phantom 20-contract disagreement
+// raised TVCM-LF-POSITION-MISMATCH — "a fill may be missing" — on a screen he was
+// trading from. Every other number was correct to the cent (TVCM-52).
+//
+// The ⚠ is the visible half. The dangerous half is that anchorFills seeds the live AMP
+// ledger from the same number: walking back from +N when the truth is -N makes every
+// running total wrong by 2N, so the anchor either refuses or lands somewhere the book was
+// never flat. It has never bitten only because every anchored AMP read so far happened
+// while FLAT, and zero has no sign.
+
+/** The real row, verbatim, as positions() returned it at 2026-11-30 10:59 CT. */
+const LIVE_SHORT_10 = { symbol: 'CME_MINI:MESZ2026', qty: 10, side: -1, profit: null };
+
+test('a short position is negative, from the broker’s own shape', () => {
+  assert.strictEqual(lf.sumPositionQty([LIVE_SHORT_10]), -10);
+});
+
+test('sumPositionQty is right whichever convention the adapter uses', () => {
+  // side wins when supplied; a signed qty on its own still works; the two together
+  // must not double-negate.
+  assert.strictEqual(lf.sumPositionQty([{ qty: 10, side: -1 }]), -10, 'unsigned + side');
+  assert.strictEqual(lf.sumPositionQty([{ qty: -10, side: -1 }]), -10, 'signed + side, no double negation');
+  assert.strictEqual(lf.sumPositionQty([{ qty: -10 }]), -10, 'signed, no side');
+  assert.strictEqual(lf.sumPositionQty([{ qty: 10, side: 1 }]), 10, 'long');
+  assert.strictEqual(lf.sumPositionQty([{ qty: 10 }]), 10, 'long, no side');
+  assert.strictEqual(lf.sumPositionQty([{ qty: 0, side: -1 }]), 0, 'flat has no sign to get wrong');
+  // Several symbols net against each other.
+  assert.strictEqual(lf.sumPositionQty([{ qty: 10, side: -1 }, { qty: 4, side: 1 }]), -6);
+  // A side nobody can read must not silently flip anything.
+  assert.strictEqual(lf.sumPositionQty([{ qty: 10, side: null }]), 10);
+  assert.strictEqual(lf.sumPositionQty([{ qty: 10, side: 'sell' }]), 10);
+  assert.strictEqual(lf.sumPositionQty(null), null);
+});
+
+test('the open-contract COUNT stays absolute, because it is a count', () => {
+  // sumOpenQty answers "is the account holding anything", which has no sign.
+  assert.strictEqual(lf.sumOpenQty([LIVE_SHORT_10]), 10);
+  assert.strictEqual(lf.sumOpenQty([{ qty: 10, side: -1 }, { qty: 4, side: 1 }]), 14);
+});
+
+test('no warning when TVCM and the broker agree, in the BROKER’s own shape', () => {
+  // The old tests handed positionMismatch an already-signed brokerQty, which quietly
+  // assumed the defect away. This one starts from the raw row.
+  const brokerQty = lf.sumPositionQty([LIVE_SHORT_10]);
+  const r = lf.positionMismatch({ engineQty: -10, brokerQty, mismatchSince: 1, now: 1 + 60_000 });
+  assert.strictEqual(r.warn, false);
+  assert.strictEqual(r.code, null);
+});
+
+test('the false alarm of 2026-11-30 is pinned so it cannot come back', () => {
+  // What the unfixed code did with the same row: +10 against -10, flagged after the grace.
+  const unfixed = [LIVE_SHORT_10].reduce((n, p) => n + (Number(p.qty) || 0), 0);
+  assert.strictEqual(unfixed, 10, 'the fixture must reproduce the wrong reading');
+  const r = lf.positionMismatch({ engineQty: -10, brokerQty: unfixed, mismatchSince: 1, now: 1 + 60_000 });
+  assert.strictEqual(r.code, 'TVCM-LF-POSITION-MISMATCH');
+  assert.match(r.message, /orders say -10, it reports 10/);
+});
+
+// ── The shape check positions never had ─────────────────────────────────
+
+test('a position row without a side is refused, not guessed at', () => {
+  // There was a detectExecutionShape and a detectOrderShape and NO position check at
+  // all, which is why a missing field went unnoticed while the same omission on an
+  // execution would have raised TVCM-LF-SHAPE immediately (TVCM-52 §3.4).
+  const ok = lf.detectPositionShape([LIVE_SHORT_10]);
+  assert.strictEqual(ok.ok, true);
+  assert.deepStrictEqual(ok.missing, []);
+  assert.deepStrictEqual(ok.badTypes, []);
+
+  const noSide = lf.detectPositionShape([{ symbol: 'X', qty: 10, profit: null }]);
+  assert.strictEqual(noSide.ok, false);
+  assert.deepStrictEqual(noSide.missing, ['side']);
+
+  const badSide = lf.detectPositionShape([{ symbol: 'X', qty: 10, side: 'sell' }]);
+  assert.strictEqual(badSide.ok, false);
+  assert.deepStrictEqual(badSide.badTypes, ['side']);
+
+  assert.deepStrictEqual(lf.REQUIRED_POSITION_FIELDS.slice().sort(), ['qty', 'side']);
+  assert.strictEqual(lf.POSITION_SHAPE_CODE, 'TVCM-LF-POSITION-SHAPE');
+});
+
+test('a flat account proves nothing about the shape, and says so', () => {
+  // The whole reason this bug survived: every AMP read so far was taken while flat.
+  const empty = lf.detectPositionShape([]);
+  assert.strictEqual(empty.empty, true);
+  assert.strictEqual(empty.ok, true, 'an empty list is not a failure, it is no evidence');
+  assert.strictEqual(lf.detectPositionShape(null).notAnArray, true);
+  assert.strictEqual(lf.detectPositionShape(null).ok, false);
+});
+
+test('the page expression actually ships the side field', () => {
+  // The defect was in the mapping, not in the arithmetic: positions() carries `side`
+  // and the expression dropped it. A test on sumPositionQty alone would still pass.
+  const expr = lf.liveFeedExpression();
+  const at = expr.indexOf('out.positions');
+  assert.ok(at > 0, 'the expression must map positions');
+  assert.match(expr.slice(at, at + 400), /side:/, 'positions must carry side over the wire');
+});
+
+// ── The dangerous half: the anchor ──────────────────────────────────────
+
+test('the anchor is identical whether the broker signs qty or uses side', () => {
+  // AMP-shaped short 5 vs a plain -5. The ledger start must not depend on which
+  // convention the adapter happens to use.
+  const fills = [
+    lfFill('Buy',  5, 7300, '2026-11-19 19:49:10', '2026-11-20'),
+    lfFill('Sell', 5, 7310, '2026-11-20 09:00:00', '2026-11-20'),
+    lfFill('Sell', 5, 7320, '2026-11-20 10:00:00', '2026-11-20'),   // leaves short 5
+  ];
+  const fromSide   = lf.anchorFills(fills, lf.sumPositionQty([{ symbol: 'MES', qty: 5, side: -1 }]));
+  const fromSigned = lf.anchorFills(fills, -5);
+  assert.strictEqual(fromSide.anchored, true);
+  assert.strictEqual(fromSide.anchorTime, fromSigned.anchorTime);
+  assert.deepStrictEqual(fromSide.coveredSessions, fromSigned.coveredSessions);
+  assert.strictEqual(fromSide.anchorTime, '2026-11-19 19:49:10', 'the session start');
+});
+
+test('the unfixed sign would have broken that anchor — pinned', () => {
+  // Walking back from +5 when the truth is -5 is wrong by 10 the whole way, so the
+  // zero-crossing that begins the session is never found.
+  const fills = [
+    lfFill('Buy',  5, 7300, '2026-11-19 19:49:10', '2026-11-20'),
+    lfFill('Sell', 5, 7310, '2026-11-20 09:00:00', '2026-11-20'),
+    lfFill('Sell', 5, 7320, '2026-11-20 10:00:00', '2026-11-20'),
+  ];
+  const wrong = lf.anchorFills(fills, +5);
+  assert.strictEqual(wrong.anchored, false, 'it refuses — the safe failure, but still a failure');
+  assert.match(wrong.reason, /never reaches a session that starts from a flat position/);
+});

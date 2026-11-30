@@ -231,6 +231,23 @@ export class LiveFeedReader {
           `can't read this TradingView version — ${detail}`);
       }
 
+      // Positions get a shape check of their own since TVCM-53. They never had one, and
+      // that is exactly how a dropped `side` went unnoticed: a position's DIRECTION is
+      // what the mismatch warning and the live anchor both rest on, so a row that cannot
+      // say which way it points is refused rather than read as a long (TVCM-52 §3.4).
+      // Only when the account is actually holding something — a flat list proves nothing.
+      if (payload.positionsAvailable !== false && Array.isArray(payload.positions)) {
+        const posShape = liveFeed.detectPositionShape(payload.positions);
+        if (!posShape.ok && !posShape.empty) {
+          const detail = [
+            posShape.missing.length  ? `missing field(s): ${posShape.missing.join(', ')}`  : null,
+            posShape.badTypes.length ? `wrong type(s): ${posShape.badTypes.join(', ')}` : null,
+          ].filter(Boolean).join('; ');
+          return this.hardFail(at, payload, 'unreadable', liveFeed.POSITION_SHAPE_CODE,
+            `can't read this TradingView version's positions — ${detail}`);
+        }
+      }
+
       // --- price it -------------------------------------------------------
       const feed = liveFeed.analyseFeed(payload, {
         perContractSideFee: this.feeRate(),

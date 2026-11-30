@@ -56,6 +56,21 @@ const REQUIRED_ORDER_FIELDS = ['id', 'side', 'filledQty', 'avgPrice', 'statusTim
 const NUMERIC_ORDER_FIELDS = ['side', 'filledQty', 'avgPrice'];
 
 /**
+ * Fields a POSITION must carry. `side` is the one that matters and the one TVCM used to
+ * ignore: TradingView's Broker API returns an **unsigned** `qty` plus a separate `side`
+ * (1 Buy / -1 Sell), so a short of 10 arrives as `{qty: 10, side: -1}`.
+ *
+ * There was no position shape check at all until TVCM-53 — executions and orders were
+ * refused when a required field went missing, positions were read hopefully — which is
+ * exactly why a dropped field went unnoticed (TVCM-52 §3.4).
+ */
+const REQUIRED_POSITION_FIELDS = ['qty', 'side'];
+const NUMERIC_POSITION_FIELDS  = ['qty', 'side'];
+
+/** Raised when positions() does not look like the shape the sign depends on. */
+const POSITION_SHAPE_CODE = 'TVCM-LF-POSITION-SHAPE';
+
+/**
  * How many history rows the page may ship back per poll. AMP's `ordersHistory()` holds
  * 1356 rows and grows; the feed only needs enough to cover the current session and the
  * market-shut fallback, so the newest N are taken IN THE PAGE rather than over the wire.
@@ -163,6 +178,36 @@ function detectOrderShape(orders) {
     for (const f of REQUIRED_ORDER_FIELDS) {
       if (!(f in o) || o[f] === null || o[f] === undefined) { missing.add(f); continue; }
       if (NUMERIC_ORDER_FIELDS.includes(f) && typeof o[f] !== 'number') badTypes.add(f);
+    }
+  }
+  return {
+    ok: missing.size === 0 && badTypes.size === 0,
+    notAnArray: false,
+    empty: sample.length === 0,
+    missing: Array.from(missing),
+    badTypes: Array.from(badTypes),
+    sampled: sample.length,
+  };
+}
+
+/**
+ * The same check for a position. An empty list is accepted and reported as `empty`: a
+ * flat account is normal and proves nothing about the shape — which is the precise reason
+ * this bug survived, since every AMP read taken so far happened while flat and zero has
+ * no sign to get wrong.
+ */
+function detectPositionShape(positions) {
+  if (!Array.isArray(positions)) {
+    return { ok: false, notAnArray: true, empty: true, missing: [], badTypes: [], sampled: 0 };
+  }
+  const sample = positions.filter(Boolean).slice(0, SHAPE_SAMPLE);
+  const missing = new Set();
+  const badTypes = new Set();
+  for (const p of sample) {
+    if (!p || typeof p !== 'object') { badTypes.add('<position>'); continue; }
+    for (const f of REQUIRED_POSITION_FIELDS) {
+      if (!(f in p) || p[f] === null || p[f] === undefined) { missing.add(f); continue; }
+      if (NUMERIC_POSITION_FIELDS.includes(f) && typeof p[f] !== 'number') badTypes.add(f);
     }
   }
   return {
@@ -656,7 +701,26 @@ function sessionsOf(fills) {
 /** The broker's SIGNED open quantity, summed across symbols. Null when it has no answer. */
 function sumPositionQty(positions) {
   if (!Array.isArray(positions)) return null;
-  return positions.filter(Boolean).reduce((n, p) => n + (Number(p.qty) || 0), 0);
+  return positions.filter(Boolean).reduce((n, p) => n + signedPositionQty(p), 0);
+}
+
+/**
+ * One position's SIGNED quantity, right whichever convention the adapter uses.
+ *
+ * TradingView's Broker API gives an unsigned `qty` and a separate `side`, so a short 10
+ * is `{qty: 10, side: -1}` — measured live on 2026-11-30. Reading `qty` alone made that
+ * read as +10 against TVCM's own -10 and raised a phantom 20-contract mismatch; worse, it
+ * is the number `anchorFills` walks the live ledger back from (TVCM-52).
+ *
+ * `side` wins when it is a usable number, applied to the MAGNITUDE of `qty`, so an
+ * adapter that already signs its quantity cannot be double-negated. A side nobody can
+ * read leaves `qty` exactly as it came, which is the old behaviour and the safe default.
+ */
+function signedPositionQty(position) {
+  const qty = Number(position && position.qty) || 0;
+  const side = Number(position && position.side);
+  if (!Number.isFinite(side) || side === 0) return qty;
+  return Math.sign(side) * Math.abs(qty);
 }
 
 /**
@@ -834,7 +898,10 @@ function liveFeedExpression() {
     out.positionsAvailable = pos !== null;
     out.positions = (pos || []).map(p => ({
       symbol: p.symbol,
+      // qty is an unsigned MAGNITUDE; the direction is in side (1 Buy / -1 Sell).
+      // Dropping side is what made a short 10 read as +10 (TVCM-52).
       qty: Number(p.qty) || 0,
+      side: p.side == null ? null : Number(p.side),
       profit: p.profit == null ? null : Number(p.profit),
       openCount: Array.isArray(p.open_positions) ? p.open_positions.length : null,
     }));
@@ -850,9 +917,11 @@ module.exports = {
   BROKER_LIVE, BROKER_PAPER, BROKER_REPLAY, HISTORY_LIMIT,
   REQUIRED_EXECUTION_FIELDS, NUMERIC_EXECUTION_FIELDS,
   REQUIRED_ORDER_FIELDS, NUMERIC_ORDER_FIELDS,
+  REQUIRED_POSITION_FIELDS, NUMERIC_POSITION_FIELDS, POSITION_SHAPE_CODE,
   CROSS_CHECK_TOLERANCE,
-  brokerAvailability, feedSourceFor, detectExecutionShape, detectOrderShape,
-  crossCheck, sumBrokerProfit, sumOpenQty, sumPositionQty, positionMismatch, POSITION_GRACE_MS,
+  brokerAvailability, feedSourceFor, detectExecutionShape, detectOrderShape, detectPositionShape,
+  crossCheck, sumBrokerProfit, sumOpenQty, sumPositionQty, signedPositionQty,
+  positionMismatch, POSITION_GRACE_MS,
   brokerSessionGross,
   prevDayBalanceFrom,
   TRUNCATED_CODE, OUT_OF_WINDOW_REASON, anchorFills, signedQty, sessionsOf,
