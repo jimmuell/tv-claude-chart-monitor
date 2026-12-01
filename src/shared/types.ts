@@ -101,6 +101,40 @@ export interface CandlestickPattern {
   meaning:    string;                            // 1-sentence plain English for beginners
   signal:     'bullish' | 'bearish' | 'neutral';
   bar_offset: number;                            // 0 = just-closed bar, 1 = one bar back
+  /**
+   * Which candles this card is about, and whether TVCM's own rules agree with the AI —
+   * attached by the main process from `pattern-map.js` (TVCM-55). Absent on a card that
+   * predates the feature or when no bars were available.
+   */
+  view?: PatternView;
+}
+
+/** One pattern card resolved against the real candles behind it. */
+export interface PatternView {
+  /** The canonical patterns.js tag, e.g. 'three-white-soldiers'. */
+  tag:           string;
+  /** How many candles the pattern is. 1 when the name is not recognised. */
+  candles:       number;
+  known:         boolean;
+  lengthUnknown: boolean;
+  /** Index into `chart` of each of the pattern's own candles. */
+  chartHighlight: number[];
+  /** True / false from patterns.js, or null when it could not be checked. */
+  confirmed:     boolean | null;
+  confirmText:   string;
+  /** The pattern's own candles, oldest first. */
+  bars:          OhlcBar[];
+  /** The pattern plus context, for the small chart. */
+  chart:         OhlcBar[];
+}
+
+/** One candle, as the renderer draws it. */
+export interface OhlcBar {
+  time:  number;   // epoch SECONDS, as TradingView reports it
+  open:  number;
+  high:  number;
+  low:   number;
+  close: number;
 }
 
 export interface PatternMarker {
@@ -618,6 +652,17 @@ export interface AnalysisResult {
   analysisMs?:    number;
   /** Set when manual replay stepping outran the analysis and skipped bars. */
   pacingWarning?: string | null;
+  /**
+   * The recent CLOSED bars, oldest first — the forming bar is excluded, so `bar_offset 0`
+   * is simply the last element. Carried so the panel can draw a pattern's real candles
+   * without a second read and without any AI call (TVCM-55).
+   */
+  closedBars?: OhlcBar[];
+  /**
+   * How many times TVCM's own rules saw each pattern tag in `closedBars`, for the
+   * "Candle patterns" view. The detector's tally, never the model's (TVCM-55).
+   */
+  patternCounts?: Record<string, number>;
 }
 
 // ---------------------------------------------------------------------------

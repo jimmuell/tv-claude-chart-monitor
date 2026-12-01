@@ -127,6 +127,11 @@ interface CdpManager {
   peekReader(): ReturnType<typeof createReader> | null;
 }
 
+/** How many closed bars the panel is given. Enough for the card's chart and its context. */
+const PANEL_BAR_COUNT = 40;
+/** How many bars the small chart on an expanded card draws. */
+const CARD_CHART_BARS = 14;
+
 const { AI_OFF_CODE, AI_OFF_REASON } = require(path.join(app.getAppPath(), 'src/shared/ai-gate.js')) as {
   AI_OFF_CODE: string; AI_OFF_REASON: string;
 };
@@ -151,6 +156,13 @@ const { createReader, PRICE_POLL_EXPR } = require(path.join(app.getAppPath(), 's
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+// TVCM-55: which candles a pattern card is about, and whether patterns.js agrees with
+// the AI. CommonJS because it calls patterns.js; the renderer never imports it.
+const { describePattern, countPatterns } = require(path.join(app.getAppPath(), 'src/shared/pattern-map.js')) as {
+  describePattern: (entry: unknown, closedBars: unknown, opts?: unknown) => Record<string, unknown>;
+  countPatterns: (closedBars: unknown) => Record<string, number>;
+};
+
 const { buildContext } = require(path.join(app.getAppPath(), 'src/shared/context')) as {
   buildContext(snapshot: unknown, opts: { tickSize: number; maPeriod: number }): unknown;
 };
@@ -353,6 +365,34 @@ export async function runAnalysis(): Promise<AnalysisResult> {
     ? (lastCandle.time + resNum * 60) * 1000
     : 0;
 
+  // TVCM-55. The CLOSED series only — the snapshot's last candle is the bar still
+  // forming (context.js:239) — so `bar_offset 0` is simply the last element and the
+  // panel never has to do that arithmetic. Capped: the card draws about 14 bars and
+  // shipping 300 through IPC on every analysis would be waste.
+  const closedBars = (snapCandles ?? []).slice(0, -1).slice(-PANEL_BAR_COUNT).map((c) => {
+    const b = c as unknown as { time: number; open: number; high: number; low: number; close: number };
+    return { time: b.time, open: +b.open, high: +b.high, low: +b.low, close: +b.close };
+  });
+
+  // Resolve every pattern card against those candles. No LLM call: this is patterns.js
+  // and arithmetic. A card the rules do not confirm says so, which is how Jim finds out
+  // the model was wrong.
+  const resolved = commentary as AnalysisResult['commentary'];
+  if (resolved && Array.isArray(resolved.candlestick_patterns)) {
+    for (const p of resolved.candlestick_patterns) {
+      try {
+        const d = describePattern(p, closedBars, { chartBars: CARD_CHART_BARS });
+        (p as unknown as Record<string, unknown>).view = {
+          tag: d.tag, candles: d.candles, known: d.known, lengthUnknown: d.lengthUnknown,
+          chartHighlight: d.chartHighlight, confirmed: d.confirmed, confirmText: d.confirmText,
+          bars: d.bars, chart: d.chart,
+        };
+      } catch {
+        // A card that cannot be resolved still renders; it simply has no candles to show.
+      }
+    }
+  }
+
   return {
     symbol:         typedCtx.symbol,
     timeframe:      typedCtx.timeframe,
@@ -360,7 +400,11 @@ export async function runAnalysis(): Promise<AnalysisResult> {
     barCloseMs,
     replayMode:     !!(snapshot as { replayMode?: boolean }).replayMode,
     closedBarTime:  typedCtx.closedBar.time ?? 0,
-    commentary:     commentary as AnalysisResult['commentary'],
+    commentary:     resolved,
+    closedBars,
+    // How often TVCM's OWN rules saw each pattern in those bars, for the library view.
+    // The detector's tally, not the AI's opinion, and no provider call.
+    patternCounts:  countPatterns(closedBars),
     // How long this analysis took end to end, so the panel can warn when manual
     // replay stepping outruns it.
     analysisMs:     Date.now() - analysisStartedAt,
