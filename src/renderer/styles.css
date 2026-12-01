@@ -1387,3 +1387,65 @@ body {
 }
 
 .ai-off-note.dim { color: var(--text-secondary); opacity: 0.75; }
+
+/* ── TVCM-55: the expanded pattern card and the pattern library ─────────── */
+
+.pattern-card-header.clickable { cursor: pointer; user-select: none; align-items: center; }
+.pattern-card-header.clickable:hover .pattern-name { color: #fff; }
+.pattern-caret { color: var(--text-secondary); font-size: 10px; margin-right: 5px; }
+.pattern-card.open { background: rgba(255, 255, 255, 0.03); }
+
+/* With a caret, a badge and sometimes a flag the header has up to four children, so
+   space-between alone floats the name and butts the badge against it. Pin the name left,
+   let the rest sit right, and keep a gap whatever the count. */
+.pattern-card-header { gap: 8px; }
+.pattern-card-header.clickable .pattern-name,
+.pattern-lib-body .pattern-card-header .pattern-name { margin-right: auto; }
+
+/* An unconfirmed card is marked on its face: the AI said it, the rules did not. */
+.pattern-flag {
+  margin-left: auto; font-size: 9px; text-transform: uppercase; letter-spacing: 0.4px;
+  color: var(--bearish); border: 1px solid var(--bearish); border-radius: 3px; padding: 0 4px;
+}
+
+.pattern-detail { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+
+.pattern-confirm { font-size: 11px; margin-bottom: 8px; }
+.pattern-confirm.ok    { color: var(--accent); }
+.pattern-confirm.bad   { color: var(--bearish); }
+.pattern-confirm.unsure { color: var(--text-secondary); }
+
+.pattern-charts { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+.pattern-chart-label {
+  font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px;
+  color: var(--text-secondary); margin-bottom: 4px;
+}
+.pattern-chart { display: block; overflow: visible; }
+
+.pattern-checklist { list-style: none; margin: 4px 0 8px; padding: 0; }
+.pattern-checklist li { font-size: 11px; line-height: 1.6; color: var(--text-primary); }
+.pattern-checklist li.unmet { color: var(--text-secondary); }
+.pattern-checklist .tick { display: inline-block; width: 14px; font-weight: 700; }
+.pattern-checklist li.met   .tick { color: var(--accent); }
+.pattern-checklist li.unmet .tick { color: var(--bearish); }
+.pattern-checklist.plain li::before { content: '· '; color: var(--text-secondary); }
+
+.pattern-prose p, .pattern-prose-sm { font-size: 11px; line-height: 1.5; margin: 4px 0; color: var(--text-primary); }
+.pattern-prose-sm { color: var(--text-secondary); }
+.pattern-prose strong, .pattern-prose-sm strong { color: var(--text-secondary); font-weight: 600; }
+.pattern-note { font-size: 11px; color: var(--text-secondary); line-height: 1.5; }
+
+.pattern-link {
+  background: none; border: none; padding: 0; margin-top: 6px;
+  color: var(--accent); font-size: 11px; cursor: pointer;
+}
+.pattern-link:hover { text-decoration: underline; }
+
+.pattern-library-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.pattern-lib-row {
+  display: flex; gap: 14px; align-items: flex-start;
+  padding: 10px 0; border-top: 1px solid var(--border);
+}
+.pattern-lib-diagram { flex: 0 0 auto; padding-top: 14px; }
+.pattern-lib-body { flex: 1 1 auto; min-width: 0; }
+.pattern-count { margin-left: auto; font-size: 10px; color: var(--text-secondary); }

@@ -3,6 +3,8 @@ import { liveSafetyBanner } from '../shared/live-safety';
 import ErrorBoundary from './ErrorBoundary';
 import type { AnalysisResult, CommentaryResult, SetupVerdict, KeyLevel, LevelAnnotation, HighestProbabilityTrade, PnlSnapshot, CandlestickPattern, AlertCreatePayload, AlertCreateResult, AutoTradeStatus } from '../shared/types';
 import { parsePrice } from '../shared/utils';
+// TVCM-55. Both are ES modules: the renderer may not load CommonJS (TVCM-46).
+import { PatternDetail, PatternLibraryView } from './PatternView';
 import SettingsPanel from './SettingsPanel';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
@@ -292,8 +294,13 @@ const CommentaryCard: React.FC<{
   annotation:   AnnotationState;
   tradePlanCtrl: TradePlanCtrl;
   alertCtrl:    AlertCtrl;
-}> = ({ commentary, currentPrice, annotation, tradePlanCtrl, alertCtrl }) => {
+  /** How often TVCM's own rules saw each pattern, for the library view (TVCM-55). */
+  patternCounts?: Record<string, number>;
+}> = ({ commentary, currentPrice, annotation, tradePlanCtrl, alertCtrl, patternCounts }) => {
   const [detailsOpen, setDetailsOpen] = React.useState(false);
+  /** Which pattern card is expanded, by index. Null when all are collapsed. */
+  const [openPattern, setOpenPattern] = React.useState<number | null>(null);
+  const [libraryOpen, setLibraryOpen] = React.useState(false);
 
   const {
     headline, objective, steps_what_happened,
@@ -313,6 +320,14 @@ const CommentaryCard: React.FC<{
   const objectiveBullets = splitBullets(objective);
   const hasLevels = key_levels_to_watch && key_levels_to_watch.length > 0;
   const hasPatterns = candlestick_patterns && candlestick_patterns.length > 0;
+
+  if (libraryOpen) {
+    return (
+      <div className="commentary-card">
+        <PatternLibraryView counts={patternCounts ?? {}} onClose={() => setLibraryOpen(false)} />
+      </div>
+    );
+  }
 
   return (
     <div className="commentary-card">
@@ -337,13 +352,28 @@ const CommentaryCard: React.FC<{
           <div className="pattern-list">
             {candlestick_patterns!.map((p, i) => {
               const sig = patternSignalStyle(p.signal);
+              const open = openPattern === i;
+              const v = p.view;
               return (
-                <div key={i} className="pattern-card" style={{ borderLeftColor: sig.color }}>
-                  <div className="pattern-card-header">
+                <div key={i} className={`pattern-card${open ? ' open' : ''}`} style={{ borderLeftColor: sig.color }}>
+                  {/* Clicking expands. It costs nothing: the candles are already here and
+                      the verdict was computed in the main process (TVCM-55). */}
+                  <div className="pattern-card-header clickable"
+                       role="button" tabIndex={0} aria-expanded={open}
+                       title={open ? 'Hide the candles' : 'Show the candles behind this pattern'}
+                       onClick={() => setOpenPattern(open ? null : i)}
+                       onKeyDown={(e) => {
+                         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenPattern(open ? null : i); }
+                       }}>
+                    <span className="pattern-caret">{open ? '▾' : '▸'}</span>
                     <span className="pattern-name">{p.name}</span>
                     <span className="pattern-badge" style={{ color: sig.color }}>{sig.label}</span>
+                    {v && v.confirmed === false && (
+                      <span className="pattern-flag" title={v.confirmText}>unconfirmed</span>
+                    )}
                   </div>
                   <p className="pattern-meaning">{p.meaning}</p>
+                  {open && <PatternDetail pattern={p} onSeeAll={() => setLibraryOpen(true)} />}
                 </div>
               );
             })}
@@ -1159,6 +1189,7 @@ const App: React.FC = () => {
             <CommentaryCard
               commentary={result.commentary}
               currentPrice={result.closedBarPrice}
+              patternCounts={result.patternCounts}
               annotation={{
                 drawnSlots,
                 pendingSlots,
