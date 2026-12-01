@@ -5,9 +5,14 @@
  * The restart gate (TVCM-47 §6.5): may TVCM be restarted right now?
  *
  * EXITS NON-ZERO unless BOTH are true:
- *   1. TradingView's `_brokerId` is exactly `amp` — the live account, not Paper, not Bar
- *      Replay, not nothing.
+ *   1. TradingView's broker is one TVCM may restart on — `amp` (real money) or, since
+ *      TVCM-56, `paper`. Not Bar Replay, not nothing, not anything else.
  *   2. The account's total open quantity is exactly 0 — Jim is flat.
+ *
+ * Paper was added because the gate was stopping the app from ever being updated while
+ * Jim practises: v0.2.7 merged and could not load. What this protects is the monitoring
+ * of REAL money, and a sixty-second gap while flat on a paper account risks nothing.
+ * Everything it refused before, it still refuses.
  *
  * Why it has to be a script with an exit code rather than a paragraph in a report: on
  * 2026-11-17 TVCM was relaunched with 5 open contracts because "flat" was checked by
@@ -32,10 +37,13 @@
 const path = require('path');
 
 const liveFeed = require(path.join(__dirname, '..', 'src', 'shared', 'live-feed.js'));
+// The decision itself is a pure function so every case is tested without a CDP
+// connection and without restarting anything. This file is the shell that reads
+// TradingView and turns the answer into an exit code.
+const { decide } = require(path.join(__dirname, '..', 'src', 'shared', 'restart-gate.js'));
 
 const PORT = Number(process.env.CDP_PORT || 9222);
 const JSON_OUT = process.argv.includes('--json');
-const WANT_BROKER = 'amp';
 
 /** Refuses with a reason and a non-zero exit. Every path out of here is a refusal. */
 function refuse(reason, detail) {
@@ -80,43 +88,16 @@ async function main() {
   } catch (err) {
     refuse('TradingView could not be read', err.message);
   }
-  if (!payload || typeof payload !== 'object') refuse('TradingView returned nothing readable');
-  if (payload.error) refuse(`TradingView reported ${payload.error}`, payload.message);
 
-  // 1. The broker, by exact match. A mismatch is a different account's money.
-  const brokerId = payload.brokerId;
-  if (brokerId !== WANT_BROKER) {
-    const shown = brokerId === '' ? '(empty — no broker connected)'
-      : brokerId == null ? '(none)' : String(brokerId);
-    refuse(`_brokerId is ${shown}, not "${WANT_BROKER}"`,
-      'TradingView must be connected to AMP Live before TVCM is restarted.');
-  }
-
-  // 2. The position, from the broker's own answer. No answer is a refusal, because
-  //    Number(null) is 0 and would read as "flat" — the exact trap TVCM-36 found.
-  if (payload.positionsAvailable === false || !Array.isArray(payload.positions)) {
-    refuse('positions() gave no answer, so "flat" cannot be established',
-      'A quantity nobody reported is not a quantity of zero.');
-  }
-  const qty = liveFeed.sumPositionQty(payload.positions);
-  if (qty === null || !Number.isFinite(Number(qty))) {
-    refuse('the open quantity could not be read');
-  }
-  if (Number(qty) !== 0) {
-    const detail = payload.positions
-      .filter(p => p && Number(p.qty) !== 0)
-      .map(p => `${p.symbol} ${Number(p.qty) > 0 ? '+' : ''}${p.qty}`)
-      .join(', ');
-    refuse(`the account is NOT flat — open quantity ${Number(qty) > 0 ? '+' : ''}${qty}`,
-      detail || 'close the position before restarting.');
-  }
+  const verdict = decide(payload);
+  if (!verdict.ok) refuse(verdict.reason, verdict.detail);
 
   if (JSON_OUT) {
     console.log(JSON.stringify({
-      ok: true, brokerId, account: payload.account ?? null, openQty: 0,
+      ok: true, brokerId: verdict.broker, account: payload.account ?? null, openQty: 0,
     }));
   } else {
-    console.log(`OK — _brokerId "${brokerId}", account ${payload.account ?? '?'}, open quantity 0.`);
+    console.log(`OK — ${verdict.message}`);
     console.log('Safe to restart TVCM.');
   }
   process.exit(0);

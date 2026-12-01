@@ -20,6 +20,12 @@ const { execFileSync } = require('child_process');
 const root = path.join(__dirname, '../..');
 const GATE = path.join(root, 'scripts/check-flat.js');
 const src  = fs.readFileSync(GATE, 'utf8');
+// TVCM-56 moved the DECISION into a pure module so every case could be tested without a
+// CDP connection (tests/shared/restart-gate.test.js). The structural assertions below
+// follow it there; the exit-code ones stay on the script, which is what gets chained to
+// a quit.
+const DECIDE = path.join(root, 'src/shared/restart-gate.js');
+const decideSrc = fs.readFileSync(DECIDE, 'utf8');
 
 test('the gate exists and is registered as an npm script', () => {
   assert.ok(fs.existsSync(GATE), 'scripts/check-flat.js must be in the repo (TVCM-47 §6.5)');
@@ -71,24 +77,30 @@ test('there is exactly one exit(0), and it comes after every check', () => {
     'the broker check must come before the pass');
   assert.ok(src.indexOf('Number(qty) !== 0') < src.indexOf('process.exit(0)'),
     'the flat check must come before the pass');
-  // And there must be a refusal for every way the reading can fall short.
-  assert.ok((src.match(/^\s*(?:if \(.*\) )?refuse\(/gm) || []).length >= 6,
-    'each distinct failure needs its own named refusal');
+  // And there must be a refusal for every way the reading can fall short. Since TVCM-56
+  // most of those live in the decision module; the script keeps the transport one.
+  const named = (decideSrc.match(/return no\(/g) || []).length
+              + (src.match(/^\s*(?:if \(.*\) )?refuse\(/gm) || []).length;
+  assert.ok(named >= 6, `each distinct failure needs its own named refusal (found ${named})`);
 });
 
 test('the broker is matched exactly, never loosely', () => {
-  assert.match(src, /const WANT_BROKER = 'amp'/);
-  assert.match(src, /brokerId !== WANT_BROKER/,
-    'a substring or truthiness check would let "paper" or "" through');
+  // TVCM-56: two brokers are now restartable, matched by exact membership. A substring
+  // or truthiness check would let "" or "replaybroker" through.
+  assert.match(decideSrc, /RESTARTABLE_BROKERS = \['amp', 'paper'\]/);
+  assert.match(decideSrc, /RESTARTABLE_BROKERS\.includes\(brokerId\)/);
+  assert.match(decideSrc, /brokerId === ''/, 'an empty broker id must be refused by name');
 });
 
 test('an unanswered position is a refusal, not a zero', () => {
   // Number(null) is 0, which would read as flat. This is the trap TVCM-36 found and the
-  // single most dangerous way this gate could fail.
-  assert.match(src, /positionsAvailable === false/);
-  assert.match(src, /qty === null/);
-  assert.ok(src.indexOf('gave no answer') > 0, 'the no-answer case must refuse by name');
-  assert.ok(src.indexOf("Number(qty) !== 0") > 0, 'flat must be an exact zero');
+  // single most dangerous way this gate could fail. The checks moved with the decision.
+  assert.match(decideSrc, /positionsAvailable === false/);
+  assert.match(decideSrc, /qty === null/);
+  assert.ok(decideSrc.indexOf('gave no answer') > 0, 'the no-answer case must refuse by name');
+  assert.ok(decideSrc.indexOf("Number(qty) !== 0") > 0, 'flat must be an exact zero');
+  // And an OPEN row with no readable side is refused rather than read as a long.
+  assert.match(decideSrc, /Number\(p\.qty\) !== 0 && !Number\.isFinite\(Number\(p\.side\)\)/);
 });
 
 test('the gate reads and never writes — no order route is reachable from it', () => {
