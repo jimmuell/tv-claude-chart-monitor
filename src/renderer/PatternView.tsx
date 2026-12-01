@@ -78,6 +78,22 @@ function IdealChart({ ideal }: { ideal: Array<{ open: number; high: number; low:
   );
 }
 
+/**
+ * Where to find the pattern on Jim's chart: its candle times, the timeframe and the
+ * price range. Shown on the card's COLLAPSED face, so it is readable at a glance
+ * (TVCM-56). It is deliberately plain text and not a chart write — see the report:
+ * createMultipointShape registers a shape on TradingView Desktop 3.5.1 but does not
+ * render it, so "Show on chart" is not shipped rather than shipped broken.
+ */
+export function PatternWhere({ pattern, timeframe }: {
+  pattern: CandlestickPattern; timeframe: string | null;
+}) {
+  const bars = pattern.view?.bars;
+  const where = bars && bars.length ? lib.patternWhere(bars as unknown[], timeframe) : null;
+  if (!where) return null;
+  return <div className="pattern-where" title="Find these candles on the chart">{where}</div>;
+}
+
 /** The expanded body of a pattern card: candles, checklist, diagram and plain English. */
 export function PatternDetail({ pattern, onSeeAll }: { pattern: CandlestickPattern; onSeeAll: () => void }) {
   const view = pattern.view;

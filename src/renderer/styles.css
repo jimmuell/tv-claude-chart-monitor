@@ -1449,3 +1449,9 @@ body {
 .pattern-lib-diagram { flex: 0 0 auto; padding-top: 14px; }
 .pattern-lib-body { flex: 1 1 auto; min-width: 0; }
 .pattern-count { margin-left: auto; font-size: 10px; color: var(--text-secondary); }
+
+/* Where to find the pattern on the chart — on the card's collapsed face (TVCM-56). */
+.pattern-where {
+  margin-top: 3px; font-size: 10px; color: var(--text-secondary);
+  font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+}

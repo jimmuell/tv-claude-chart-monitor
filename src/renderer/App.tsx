@@ -4,7 +4,7 @@ import ErrorBoundary from './ErrorBoundary';
 import type { AnalysisResult, CommentaryResult, SetupVerdict, KeyLevel, LevelAnnotation, HighestProbabilityTrade, PnlSnapshot, CandlestickPattern, AlertCreatePayload, AlertCreateResult, AutoTradeStatus } from '../shared/types';
 import { parsePrice } from '../shared/utils';
 // TVCM-55. Both are ES modules: the renderer may not load CommonJS (TVCM-46).
-import { PatternDetail, PatternLibraryView } from './PatternView';
+import { PatternDetail, PatternLibraryView, PatternWhere } from './PatternView';
 import SettingsPanel from './SettingsPanel';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
@@ -296,7 +296,9 @@ const CommentaryCard: React.FC<{
   alertCtrl:    AlertCtrl;
   /** How often TVCM's own rules saw each pattern, for the library view (TVCM-55). */
   patternCounts?: Record<string, number>;
-}> = ({ commentary, currentPrice, annotation, tradePlanCtrl, alertCtrl, patternCounts }) => {
+  /** The chart's timeframe, so a pattern card can say where to find its candles. */
+  timeframe?: string | null;
+}> = ({ commentary, currentPrice, annotation, tradePlanCtrl, alertCtrl, patternCounts, timeframe }) => {
   const [detailsOpen, setDetailsOpen] = React.useState(false);
   /** Which pattern card is expanded, by index. Null when all are collapsed. */
   const [openPattern, setOpenPattern] = React.useState<number | null>(null);
@@ -373,6 +375,8 @@ const CommentaryCard: React.FC<{
                     )}
                   </div>
                   <p className="pattern-meaning">{p.meaning}</p>
+                  {/* Where to find it on the chart — on the collapsed face too. */}
+                  <PatternWhere pattern={p} timeframe={timeframe ?? null} />
                   {open && <PatternDetail pattern={p} onSeeAll={() => setLibraryOpen(true)} />}
                 </div>
               );
@@ -1190,6 +1194,7 @@ const App: React.FC = () => {
               commentary={result.commentary}
               currentPrice={result.closedBarPrice}
               patternCounts={result.patternCounts}
+              timeframe={result.timeframe}
               annotation={{
                 drawnSlots,
                 pendingSlots,

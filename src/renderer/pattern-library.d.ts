@@ -24,6 +24,8 @@ declare module '*/pattern-library.mjs' {
 
   export const PATTERN_LIBRARY: Record<string, PatternEntry>;
   export function candleShape(bar: unknown): CandleShape;
+  /** "10:30–10:40 CT · 5m · 7396.75–7414.75" — where to find it on the chart. */
+  export function patternWhere(bars: unknown[], timeframe: string | number | null): string | null;
   export function libraryEntry(tag: string | null | undefined): PatternEntry | null;
   export function allPatterns(): Array<PatternEntry & { tag: string }>;
   /** Each checklist line ticked against real candles. Never throws. */

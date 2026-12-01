@@ -358,6 +358,41 @@ export const PATTERN_LIBRARY = {
   },
 };
 
+/**
+ * Where to find the pattern on the chart: its candle times in Chicago, the timeframe and
+ * the price range it spans — "10:30–10:40 CT · 5m · 7396.75–7414.75".
+ *
+ * This is what Jim asked for ("I want to see the pattern defined for the setup so I can
+ * find it on the chart"). It goes on the card's collapsed face, so it is readable without
+ * opening anything.
+ */
+export function patternWhere(bars, timeframe) {
+  const rows = Array.isArray(bars) ? bars.filter(Boolean) : [];
+  if (rows.length === 0) return null;
+  const clock = (t) => new Date(Number(t) * 1000).toLocaleTimeString('en-US',
+    { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' });
+  const times = rows.map(b => Number(b.time)).sort((a, b) => a - b);
+  const low  = Math.min(...rows.map(b => Number(b.low)));
+  const high = Math.max(...rows.map(b => Number(b.high)));
+  // "10:30–10:40 AM CT" rather than "10:30 AM–10:40 AM CT": when both ends share a
+  // meridiem it is said once, which is how a person writes a time range.
+  const first = clock(times[0]);
+  const last  = clock(times[times.length - 1]);
+  let span;
+  if (times.length <= 1 || times[0] === times[times.length - 1]) {
+    span = first;
+  } else {
+    const m = /\s([AP]M)$/.exec(first);
+    span = m && last.endsWith(m[1])
+      ? `${first.slice(0, -m[0].length)}–${last}`
+      : `${first}–${last}`;
+  }
+  const tf = timeframe === null || timeframe === undefined || timeframe === ''
+    ? null : `${timeframe}m`;
+  const price = low === high ? String(low) : `${low}–${high}`;
+  return [`${span} CT`, tf, price].filter(Boolean).join(' · ');
+}
+
 /** One library entry by canonical tag, or null when nothing is written about it yet. */
 export function libraryEntry(tag) {
   return (tag && PATTERN_LIBRARY[tag]) || null;

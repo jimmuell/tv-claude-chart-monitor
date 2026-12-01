@@ -153,3 +153,33 @@ test('an unknown tag returns null rather than a blank entry', () => {
   assert.strictEqual(lib.libraryEntry(null), null);
   assert.strictEqual(lib.libraryEntry(''), null);
 });
+
+// ── Where to find it on the chart (TVCM-56) ─────────────────────────────
+
+test('the card says when the pattern happened, on what timeframe, and at what prices', () => {
+  // Jim: "I want to see the pattern defined for the setup so I can find it on the chart."
+  // 1796142600 = 2026-12-01 10:30 CT, 1796143200 = 10:40 CT.
+  const bars = [
+    { time: 1796142600, open: 7411.25, high: 7412.50, low: 7405.25, close: 7412.00 },
+    { time: 1796142900, open: 7411.75, high: 7414.75, low: 7396.75, close: 7403.50 },
+    { time: 1796143200, open: 7403.75, high: 7409.75, low: 7401.75, close: 7404.50 },
+  ];
+  assert.strictEqual(lib.patternWhere(bars, '5'), '10:30\u201310:40 AM CT \u00b7 5m \u00b7 7396.75\u20137414.75');
+});
+
+test('a one-candle pattern reads as a moment, not a range', () => {
+  const one = [{ time: 1796142600, open: 7411, high: 7412.5, low: 7405.25, close: 7412 }];
+  assert.strictEqual(lib.patternWhere(one, '5'), '10:30 AM CT \u00b7 5m \u00b7 7405.25\u20137412.5');
+});
+
+test('an unknown timeframe is left out rather than guessed', () => {
+  const one = [{ time: 1796142600, open: 7411, high: 7412.5, low: 7405.25, close: 7412 }];
+  assert.strictEqual(lib.patternWhere(one, null), '10:30 AM CT \u00b7 7405.25\u20137412.5');
+  assert.strictEqual(lib.patternWhere(one, ''), '10:30 AM CT \u00b7 7405.25\u20137412.5');
+});
+
+test('no bars means no line at all, rather than an empty one', () => {
+  for (const bad of [null, undefined, [], [null]]) {
+    assert.strictEqual(lib.patternWhere(bad, '5'), null, JSON.stringify(bad));
+  }
+});
