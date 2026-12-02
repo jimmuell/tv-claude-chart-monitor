@@ -62,6 +62,8 @@ export const IPC = {
   SESSION_PATTERNS_SCAN:     'sessionPatterns:scan',
   SESSION_MARKS_SHOW:        'sessionMarks:show',
   SESSION_MARKS_HIDE:        'sessionMarks:hide',
+  /** TVCM-61: the analysis mode changed without the panel asking. */
+  AI_WINDOW_STATUS_PUSH:     'ai:windowStatusPush',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -260,6 +262,8 @@ export interface AiMode {
   /** True when turning the off-hours switch on would actually do something. */
   canAutoOffHours:  boolean;
   manualAllowed:    boolean;
+  /** "AI today: 312 in-window · 48 off-hours", so the cost is in front of Jim. */
+  callsText:        string;
 }
 
 export interface PatternMarker {

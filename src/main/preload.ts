@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
-  SessionPatternScan, SessionMarksRequest, SessionMarksResult } from '../shared/types';
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult, AiMode } from '../shared/types';
 
 contextBridge.exposeInMainWorld('api', {
   requestAnalysis: () => ipcRenderer.invoke(IPC.ANALYZE_RUN),
@@ -65,6 +65,11 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke(IPC.CHART_MARK_SHOW, payload),
   clearPatternOnChart: (): Promise<ChartMarkResult> =>
     ipcRenderer.invoke(IPC.CHART_MARK_CLEAR),
+  onAiModeChange: (cb: (mode: AiMode) => void): (() => void) => {
+    const handler = (_e: unknown, mode: AiMode) => cb(mode);
+    ipcRenderer.on(IPC.AI_WINDOW_STATUS_PUSH, handler);
+    return () => ipcRenderer.removeListener(IPC.AI_WINDOW_STATUS_PUSH, handler);
+  },
   scanSessionPatterns: (): Promise<SessionPatternScan> =>
     ipcRenderer.invoke(IPC.SESSION_PATTERNS_SCAN),
   showSessionMarks: (req: SessionMarksRequest): Promise<SessionMarksResult> =>

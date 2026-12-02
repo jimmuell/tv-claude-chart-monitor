@@ -141,6 +141,8 @@ let ledgerStore:      DailyLedgerStore | null = null;
 let paperJournal:     PaperJournalStore | null = null;
 let pnlWindow:       BrowserWindow | null = null;
 let trayTitleTimer:  ReturnType<typeof setInterval> | null = null;
+/** TVCM-61: keeps the mode strip's clock honest and expires the off-hours switch. */
+let modeTimer:       ReturnType<typeof setInterval> | null = null;
 let tradeStore:      TradeStore     | null = null;
 let recStore:        RecommendationStore | null = null;
 let gradeRunner:     GradeRunner    | null = null;
@@ -158,7 +160,8 @@ function debounceSave(win: BrowserWindow): void {
 
 const { trayMenuTemplate, escapeMenuLabel } = sharedModule('tray-menu.js') as {
   trayMenuTemplate: (s: { panelVisible?: boolean; alwaysOnTop?: boolean; paperMode?: boolean;
-                         modeLine?: string }) => TrayMenuItem[];
+                         modeLine?: string; canAutoOffHours?: boolean;
+                         autoOffHours?: boolean }) => TrayMenuItem[];
   escapeMenuLabel:  (label: string | undefined) => string;
 };
 
@@ -179,6 +182,7 @@ function trayMenuActions(): Record<string, (checked: boolean) => void> {
     },
     pnlWindow:     () => openPnlWindow(),
     paperMode:     (checked) => setPaperMode(checked),
+    autoOffHours:  (checked) => setAutoOffHours(checked),
     openLogFolder: () => { void shell.openPath(logDir()); },
     resetRecorder: () => { void confirmResetTradeRecorder(); },
     quit:          () => { isQuitting = true; app.quit(); },
@@ -202,18 +206,68 @@ function toElectronTemplate(items: TrayMenuItem[], actions: Record<string, (chec
 /** When the newest analysis landed, so every surface can say "last 9:17 AM CT". */
 let lastAnalysisAt: number | null = null;
 
+/** Today's AI call tally, kept on disk so a restart does not hide what has been spent. */
+let callLog: AiCallLog = { date: null, inWindow: 0, offHours: 0 };
+
+/** Where the tally lives. */
+function callLogPath(): string {
+  return path.join(app.getPath('userData'), 'ai-calls.json');
+}
+
+/** Read the tally at startup; a missing or broken file simply starts from zero. */
+function loadCallLog(): void {
+  try { callLog = JSON.parse(fs.readFileSync(callLogPath(), 'utf8')) as AiCallLog; }
+  catch { callLog = aiCalls.emptyLog(); }
+}
+
+/** Count one analysis against today, in the bucket it was made in. */
+function countAiCall(now: number): void {
+  const inWindow = aiGate.insideAutoWindow(getSettings(), now) && aiGate.isTradingDay(now);
+  callLog = aiCalls.record(callLog, now, inWindow);
+  try { fs.writeFileSync(callLogPath(), JSON.stringify(callLog)); }
+  catch { /* the count is a convenience; never let it break an analysis */ }
+}
+
+/** Turn automatic off-hours analysis on or off, from the tray or the panel. */
+function setAutoOffHours(on: boolean): void {
+  saveSettings({ ...getSettings(), autoOffHours: on, autoOffHoursSetAt: on ? Date.now() : null });
+  rebuildMenu();
+  mainWindow?.webContents.send(IPC.AI_WINDOW_STATUS_PUSH, currentMode());
+}
+
+/**
+ * Switch automatic off-hours analysis off when it has served its purpose — at the next
+ * window start, or the moment CME shuts. Called on a timer and after every analysis, so
+ * a switch left on cannot quietly spend all week.
+ */
+function enforceOffHoursExpiry(): void {
+  const settings = getSettings();
+  const why = aiGate.offHoursShouldStop(settings, Date.now());
+  if (!why) return;
+  saveSettings({ ...settings, autoOffHours: false, autoOffHoursSetAt: null });
+  console.log(`[ai-gate] ${aiGate.OFF_HOURS_STOPPED_CODE}: auto off-hours switched off — ${why}`);
+  rebuildMenu();
+  mainWindow?.webContents.send(IPC.AI_WINDOW_STATUS_PUSH, currentMode());
+}
+
 /** The one description of TVCM's analysis mode, for the panel strip and the tray. */
 function currentMode(): AiMode {
-  return aiGate.describeMode(getSettings(), Date.now(), { lastAnalysisAt });
+  const now = Date.now();
+  return aiGate.describeMode(getSettings(), now, {
+    lastAnalysisAt, callsText: aiCalls.describeCalls(callLog, now),
+  });
 }
 
 function rebuildMenu(): void {
   if (!tray || !mainWindow) return;
+  const mode = currentMode();
   const template = trayMenuTemplate({
     panelVisible: mainWindow.isVisible(),
     alwaysOnTop:  mainWindow.isAlwaysOnTop(),
     paperMode:    paperMode(),
     modeLine:     aiGate.trayModeLine(getSettings(), Date.now(), { lastAnalysisAt }),
+    canAutoOffHours: mode.canAutoOffHours,
+    autoOffHours:    mode.autoOffHours,
   });
   tray.setContextMenu(Menu.buildFromTemplate(toElectronTemplate(template, trayMenuActions())));
 }
@@ -499,6 +553,15 @@ const { detectSkippedBars } = require(path.join(app.getAppPath(), 'src/shared/pa
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+// TVCM-61: how many AI calls today, split in-window vs off-hours, so the cost is visible.
+const aiCalls = require(path.join(app.getAppPath(), 'src/shared/ai-calls.js')) as {
+  emptyLog(): AiCallLog;
+  record(log: AiCallLog | null, now: number, inWindow: boolean): AiCallLog;
+  todayCounts(log: AiCallLog | null, now: number): { inWindow: number; offHours: number };
+  describeCalls(log: AiCallLog | null, now: number): string;
+};
+interface AiCallLog { date: string | null; inWindow: number; offHours: number }
+
 // TVCM-58: finds every pattern in the session, and builds the marks for them.
 const sessionPatterns = require(path.join(app.getAppPath(), 'src/shared/session-patterns.js')) as {
   scanSession(bars: unknown[], opts?: unknown): {
@@ -693,6 +756,11 @@ let lastAnalysedBarTime: number | null = null;
 const pendingStartupFailures: StartupFailure[] = [];
 
 function recordAndGrade(result: AnalysisResult): void {
+  // Both the scheduler and a manual Refresh land here, so it is the one honest place to
+  // say "an analysis happened" — for the strip's clock and for the cost counter.
+  lastAnalysisAt = Date.now();
+  countAiCall(lastAnalysisAt);
+  enforceOffHoursExpiry();
   // Replay stepped faster than the analysis? Then a bar went by with no call.
   if (result.replayMode) {
     const warn = detectSkippedBars(
@@ -805,6 +873,10 @@ const aiGate = sharedModule('ai-gate.js') as {
   aiOffReason: (settings: unknown) => string | null;
   autoWindowText: (settings: unknown) => string;
   autoStatusText: (settings: unknown, now?: number) => string | null;
+  insideAutoWindow: (settings: unknown, now?: number) => boolean;
+  isTradingDay: (now?: number) => boolean;
+  offHoursShouldStop: (settings: unknown, now?: number) => string | null;
+  OFF_HOURS_STOPPED_CODE: string;
   marketOpen: (now?: number) => boolean;
   describeMode: (settings: unknown, now?: number, extra?: unknown) => AiMode;
   trayModeLine: (settings: unknown, now?: number, extra?: unknown) => string;
@@ -1378,6 +1450,15 @@ app.on('ready', () => {
   // passage of time, and the session rolls over at 17:00 CT with nothing happening.
   trayTitleTimer = setInterval(refreshTrayTitle, 60_000);
 
+  // TVCM-61: the mode line ages (its clock, the window closing, the market shutting), and
+  // the off-hours switch has to expire even when no analysis is running to notice.
+  loadCallLog();
+  modeTimer = setInterval(() => {
+    enforceOffHoursExpiry();
+    rebuildMenu();
+    mainWindow?.webContents.send(IPC.AI_WINDOW_STATUS_PUSH, currentMode());
+  }, 30_000);
+
   // Scheduler
   scheduler = new Scheduler(
     (result) => {
@@ -1385,7 +1466,6 @@ app.on('ready', () => {
       // Stamp the lever verdict onto the result BEFORE pushing, so the panel can
       // say "Blocked: <rule>" instead of presenting it as an actionable call.
       recordAndGrade(result);
-      lastAnalysisAt = Date.now();
       rebuildMenu();
       mainWindow?.webContents.send(IPC.ANALYSIS_PUSH, result);
       evaluateAutoTrade(result);
@@ -1754,5 +1834,6 @@ app.on('before-quit', () => {
   orderImport?.stop();
   liveFeed?.stop();
   if (trayTitleTimer) { clearInterval(trayTitleTimer); trayTitleTimer = null; }
+  if (modeTimer) { clearInterval(modeTimer); modeTimer = null; }
   void disconnect();
 });

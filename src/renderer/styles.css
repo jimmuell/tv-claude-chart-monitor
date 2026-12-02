@@ -1594,3 +1594,4 @@ body {
 .mode-closed .mode-headline        { color: var(--text-secondary); }
 .mode-off           { border-left: 3px solid var(--bearish); }
 .mode-off .mode-headline           { color: var(--bearish); }
+.mode-calls { color: var(--text-secondary); }

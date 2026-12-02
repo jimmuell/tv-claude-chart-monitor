@@ -769,6 +769,7 @@ const ModeStrip: React.FC<{
   return (
     <div className={`mode-strip mode-${mode.mode}`}>
       <span className="mode-headline">{mode.headline}</span>
+      {mode.callsText && <span className="mode-calls" title="AI calls made today">{mode.callsText}</span>}
       <span className="mode-last">last {mode.lastAnalysisText}</span>
       {mode.canAutoOffHours && (
         <label className="mode-switch" title="Analyse every bar outside 7:30–4:30 as well">
@@ -867,10 +868,14 @@ const App: React.FC = () => {
       if (w.mode) setAiMode(w.mode);
     }).catch(() => {});
     read();
+    // The main process pushes the mode when it changes by itself — the window closing,
+    // the market shutting, the off-hours switch expiring — so the strip is not waiting
+    // on its own poll to notice (TVCM-61).
+    const unsub = window.api.onAiModeChange((m) => { if (alive) setAiMode(m); });
     // Every 20s rather than every minute: the strip carries "last analysed", and a strip
     // that is itself a minute stale is the thing this feature exists to prevent.
     const t = setInterval(read, 20_000);
-    return () => { alive = false; clearInterval(t); };
+    return () => { alive = false; clearInterval(t); unsub(); };
   }, []);
 
   // Poll cooldown status every 5 s so the Del CD button colour stays current

@@ -18,6 +18,12 @@ function trayMenuTemplate(state) {
     ...(s.modeLine ? [{ label: s.modeLine, enabled: false }, { type: 'separator' }] : []),
     { id: 'togglePanel', label: s.panelVisible ? 'Hide Panel' : 'Show Panel' },
     { id: 'refreshNow',  label: 'Refresh Now' },
+    // TVCM-61: only offered when it would change something — outside the automatic hours
+    // with the market actually trading. Arming it on a Saturday would just switch itself
+    // off again, which is a worse answer than not offering it.
+    ...(s.canAutoOffHours
+      ? [{ id: 'autoOffHours', label: 'Auto off-hours', type: 'checkbox', checked: !!s.autoOffHours }]
+      : []),
     { type: 'separator' },
     { id: 'alwaysOnTop', label: 'Always on Top', type: 'checkbox', checked: !!s.alwaysOnTop },
     { type: 'separator' },

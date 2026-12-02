@@ -29,6 +29,7 @@ declare global {
       writePatternMarkers(markers: import('../shared/types').PatternMarker[]): Promise<void>;
       markPatternOnChart(payload: ChartMarkPayload): Promise<ChartMarkResult>;
       clearPatternOnChart(): Promise<ChartMarkResult>;
+      onAiModeChange(cb: (mode: import('../shared/types').AiMode) => void): () => void;
       scanSessionPatterns(): Promise<SessionPatternScan>;
       showSessionMarks(req: SessionMarksRequest): Promise<SessionMarksResult>;
       hideSessionMarks(): Promise<SessionMarksResult>;

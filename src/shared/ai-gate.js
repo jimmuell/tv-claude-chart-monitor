@@ -39,6 +39,9 @@ const AI_OFF_CODE = 'TVCM-AI-OFF';
 /** Raised when the SCHEDULER asks for one outside the automatic window. */
 const AI_OUTSIDE_WINDOW_CODE = 'TVCM-AI-OUTSIDE-WINDOW';
 
+/** Logged when automatic off-hours analysis switches itself off (TVCM-61). */
+const OFF_HOURS_STOPPED_CODE = 'TVCM-AI-OFFHOURS-STOPPED';
+
 const cme = require('./cme-calendar.js');
 
 /** The window's defaults, in America/Chicago, as Jim gave them. */
@@ -136,6 +139,10 @@ function insideAutoWindow(settings, now) {
 function aiAutoAllowed(settings, now) {
   if (!aiAllowed(settings)) return false;
   if (!isTradingDay(now)) return false;
+  // TVCM-61: with the off-hours switch on, every bar counts — but only while the market
+  // is actually trading. The switch can widen the hours; it can never make TVCM analyse a
+  // chart that is not moving, which is what the window was there to prevent.
+  if (settings && settings.autoOffHours) return marketOpen(now);
   return insideAutoWindow(settings, now);
 }
 
@@ -258,6 +265,7 @@ function describeMode(settings, now, extra) {
   const offHoursOn = !!(settings && settings.autoOffHours);
   const lastAnalysisText = clockLabel(ex.lastAnalysisAt);
   const base = { autoOffHours: offHoursOn, lastAnalysisText,
+                 callsText: typeof ex.callsText === 'string' ? ex.callsText : '',
                  manualAllowed: aiManualAllowed(settings), canAutoOffHours: false };
 
   if (!aiAllowed(settings)) {
@@ -289,11 +297,74 @@ function trayModeLine(settings, now, extra) {
   return `${m.headline} · last ${m.lastAnalysisText}`.replace(/\s+/g, ' ').trim();
 }
 
+/** The epoch instant of a Chicago wall-clock time, correct on both sides of a DST change. */
+function chicagoInstant(dateText, minutes) {
+  const [y, m, d] = dateText.split('-').map(Number);
+  const hh = Math.floor(minutes / 60), mm = minutes % 60;
+  // CDT is UTC-5, CST is UTC-6. Try both and keep the one that reads back correctly;
+  // 07:30 never falls inside the 02:00-03:00 transition, so exactly one will.
+  for (const offset of [5, 6]) {
+    const guess = Date.UTC(y, m - 1, d, hh + offset, mm);
+    const c = chicagoClock(guess);
+    if (c.date === dateText && c.minutes === minutes) return guess;
+  }
+  return Date.UTC(y, m - 1, d, hh + 6, mm);
+}
+
+/** The calendar day after a YYYY-MM-DD string. */
+function dayAfter(dateText) {
+  const [y, m, d] = dateText.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + 1);
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * The next time the automatic window opens, strictly after `fromMs`.
+ *
+ * Wall-clock, not "+24 hours": across a DST change those differ by an hour, and this is
+ * the instant the off-hours switch turns itself off at.
+ */
+function nextAutoStart(settings, fromMs) {
+  const startMinutes = autoWindow(settings).startMinutes;
+  let date = chicagoClock(fromMs).date;
+  for (let i = 0; i < 9; i++) {
+    const at = chicagoInstant(date, startMinutes);
+    if (at > fromMs) return at;
+    date = dayAfter(date);
+  }
+  return null;
+}
+
+/**
+ * Should automatic off-hours analysis switch itself off right now, and why?
+ *
+ * Two stops, both about not spending money unattended. At one call per bar a switch left
+ * on from Sunday evening to Friday afternoon is tens of thousands of calls, so it ends at
+ * the next window start — where the normal hours take over — and whenever CME shuts.
+ * Returns the reason, or null to keep running.
+ */
+function offHoursShouldStop(settings, now) {
+  if (!settings || !settings.autoOffHours) return null;
+  if (!marketOpen(now)) return 'the market closed';
+  const setAt = Number(settings.autoOffHoursSetAt);
+  // A settings file with no recorded start — an older build, or hand-edited — must still
+  // expire. Treating it as "switched on a moment ago" would let it run for ever.
+  const from = Number.isFinite(setAt) ? setAt : 0;
+  const due = nextAutoStart(settings, from);
+  if (due !== null && now >= due) {
+    const w = autoWindow(settings);
+    return `the ${spokenTime(w.start)} ${w.startMinutes < 720 ? 'AM' : 'PM'} window took over`;
+  }
+  return null;
+}
+
 module.exports = {
-  AI_OFF_MESSAGE, AI_OFF_REASON, AI_OFF_CODE, AI_OUTSIDE_WINDOW_CODE,
+  AI_OFF_MESSAGE, AI_OFF_REASON, AI_OFF_CODE, AI_OUTSIDE_WINDOW_CODE, OFF_HOURS_STOPPED_CODE,
   DEFAULT_AUTO_START, DEFAULT_AUTO_END,
   parseHhMm, spokenTime, chicagoClock, autoWindow, isTradingWeekday, isTradingDay,
   insideAutoWindow,
   aiAllowed, aiAutoAllowed, aiManualAllowed, aiOffReason, autoWindowText, autoStatusText,
   marketOpen, marketClosedWhy, autoEndMinutes, clockLabel, describeMode, trayModeLine,
+  chicagoInstant, dayAfter, nextAutoStart, offHoursShouldStop,
 };
