@@ -1521,3 +1521,48 @@ body {
 .session-line.bullish { border-left: 2px solid var(--accent);  padding-left: 6px; }
 .session-line.bearish { border-left: 2px solid var(--bearish); padding-left: 6px; }
 .session-foot { margin-top: 6px; color: var(--text-secondary); font-size: 10px; }
+
+/* TVCM-60 — a section that failed to draw. A compact banner, not a full card: it stands
+   in for one part of the panel and clears itself on the next analysis. */
+.ui-error-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 5px 8px;
+  border: 1px solid var(--bearish);
+  border-radius: 4px;
+  background: rgba(239, 83, 80, 0.07);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.ui-error-banner .ui-error-code { color: var(--bearish); font-weight: 600; letter-spacing: 0.3px; }
+.ui-error-banner .ui-error-time { color: var(--text-secondary); }
+.ui-error-banner .ui-error-what { color: var(--text-primary); flex: 1 1 180px; }
+.ui-error-banner .ui-error-msg  {
+  color: var(--text-secondary);
+  flex: 1 1 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-error-banner .ui-error-btn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 3px;
+  padding: 2px 7px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.ui-error-banner .ui-error-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* A price slot that is showing the model's own words instead of a number must not
+   stretch the row (TVCM-60). */
+.price-item-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}

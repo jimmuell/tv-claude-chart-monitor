@@ -308,7 +308,9 @@ const CommentaryCard: React.FC<{
   patternCounts?: Record<string, number>;
   /** The chart's timeframe, so a pattern card can say where to find its candles. */
   timeframe?: string | null;
-}> = ({ commentary, currentPrice, annotation, tradePlanCtrl, alertCtrl, patternCounts, timeframe }) => {
+  /** Identifies this analysis, so a tripped section clears when the next one lands. */
+  resetKey?: unknown;
+}> = ({ commentary, currentPrice, annotation, tradePlanCtrl, alertCtrl, patternCounts, timeframe, resetKey }) => {
   const [detailsOpen, setDetailsOpen] = React.useState(false);
   /** Which pattern card is expanded, by index. Null when all are collapsed. */
   const [openPattern, setOpenPattern] = React.useState<number | null>(null);
@@ -392,6 +394,7 @@ const CommentaryCard: React.FC<{
       </div>
 
       {/* Section A1.5 — Candlestick Pattern Card */}
+      <ErrorBoundary section="patterns" resetKeys={[resetKey]}>
       {hasPatterns && (
         <div className="commentary-section">
           <div className="section-label">Patterns</div>
@@ -439,14 +442,18 @@ const CommentaryCard: React.FC<{
           </div>
         </div>
       )}
+      </ErrorBoundary>
 
       {/* Section A1.6 — Today's patterns, from TVCM's own rules (TVCM-58). No AI call. */}
+      <ErrorBoundary section="today&apos;s patterns" resetKeys={[resetKey]}>
       <div className="commentary-section">
         <div className="section-label">Today&apos;s patterns</div>
         <SessionPatternsPanel timeframe={timeframe ?? null} />
       </div>
+      </ErrorBoundary>
 
       {/* Section B2 — Best Setup (HPT) — moved before levels */}
+      <ErrorBoundary section="best setup" resetKeys={[resetKey]}>
       {highest_probability_trade && (
         <div className="commentary-section">
           <div className="hpt-card" style={{ borderLeftColor: hptBiasColor(highest_probability_trade.bias) }}>
@@ -501,8 +508,10 @@ const CommentaryCard: React.FC<{
           </div>
         </div>
       )}
+      </ErrorBoundary>
 
       {/* Section B — Watch These Levels (renamed from Key Levels) */}
+      <ErrorBoundary section="levels" resetKeys={[resetKey]}>
       {hasLevels && (
         <div className="commentary-section">
           <div className="level-section-header">
@@ -588,8 +597,10 @@ const CommentaryCard: React.FC<{
           </div>
         </div>
       )}
+      </ErrorBoundary>
 
       {/* Section C — Trade Plan */}
+      <ErrorBoundary section="trade plan" resetKeys={[resetKey]}>
       {showTradePlan && trade_plan && (
         <div className="commentary-section">
           <div
@@ -635,6 +646,7 @@ const CommentaryCard: React.FC<{
           </div>
         </div>
       )}
+      </ErrorBoundary>
 
       {/* Section F — What Now / What Not */}
       <div className="commentary-section">
@@ -1250,12 +1262,15 @@ const App: React.FC = () => {
       return (
         <div className="result-body-wrap">
           <div className="result-body">
-            <ErrorBoundary section="analysis card">
+            {/* resetKeys: a NEW analysis clears a tripped boundary by itself. Without it
+                one bad card froze this section for 43 analyses (TVCM-59). */}
+            <ErrorBoundary section="analysis card" resetKeys={[result.closedBarTime]}>
             <CommentaryCard
               commentary={result.commentary}
               currentPrice={result.closedBarPrice}
               patternCounts={result.patternCounts}
               timeframe={result.timeframe}
+              resetKey={result.closedBarTime}
               annotation={{
                 drawnSlots,
                 pendingSlots,
