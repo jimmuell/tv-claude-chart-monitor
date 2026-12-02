@@ -318,16 +318,14 @@ const CommentaryCard: React.FC<{
   const [markPending, setMarkPending]     = React.useState(false);
   const [markError, setMarkError]         = React.useState<string | null>(null);
 
-  // A new analysis replaces the cards, so whatever is boxed on the chart is about candles
-  // that are no longer on screen in the panel. Take it off rather than leave it lying.
+  // TVCM-58: a new analysis no longer wipes the box. Jim asked for it to STAY until he
+  // clears it or shows another, because it vanishing under him mid-study was the point of
+  // drawing it. The card indexes belong to the old cards though, so nothing is shown as
+  // marked any more — the box is simply replaced by the next Show.
   React.useEffect(() => {
     setMarkedPattern(null);
     setMarkError(null);
-    void window.api.clearPatternOnChart().catch(() => { /* the chart may be unreachable */ });
   }, [commentary]);
-
-  // Leaving the panel must not leave a box behind either.
-  React.useEffect(() => () => { void window.api.clearPatternOnChart().catch(() => {}); }, []);
 
   /** Box this card's candles, or take the box away when it is already this card's. */
   const toggleMark = React.useCallback(async (index: number, pattern: CandlestickPattern) => {

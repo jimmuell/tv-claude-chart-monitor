@@ -51,10 +51,41 @@
 /** Every box TVCM draws is labelled with this, and only these are ever removed. */
 const HIGHLIGHT_PREFIX = 'TVCM · ';
 
-/** The label a highlight carries: the tag, then whatever the pattern is called. */
+/**
+ * Two families live under that tag (TVCM-58): the single box from a pattern CARD, and the
+ * session-wide marks from "Show today's patterns". Each sweep clears only its own, or one
+ * feature silently deletes the other's work.
+ */
+const CARD_PREFIX    = HIGHLIGHT_PREFIX + 'card · ';
+const SESSION_PREFIX = HIGHLIGHT_PREFIX + 'session · ';
+
+/** The label a card's box carries: the card tag, then whatever the pattern is called. */
 function highlightLabel(patternName) {
   const name = patternName === null || patternName === undefined ? '' : String(patternName);
-  return `${HIGHLIGHT_PREFIX}${name}`;
+  return `${CARD_PREFIX}${name}`;
+}
+
+/** The text of a shape, when it has one. */
+function shapeText(shape) {
+  if (!shape || typeof shape !== 'object') return null;
+  return typeof shape.text === 'string' ? shape.text : null;
+}
+
+/**
+ * Is this the card's box? Anything in the TVCM family that is not a session mark counts,
+ * which also adopts the bare "TVCM · <name>" boxes v0.2.9 drew — an orphan of one must
+ * not be stranded on the chart for ever, and it was a card box.
+ */
+function isCardShape(shape) {
+  const text = shapeText(shape);
+  if (text === null) return false;
+  return text.indexOf(HIGHLIGHT_PREFIX) === 0 && text.indexOf(SESSION_PREFIX) !== 0;
+}
+
+/** Is this one of the session-wide marks? */
+function isSessionShape(shape) {
+  const text = shapeText(shape);
+  return text !== null && text.indexOf(SESSION_PREFIX) === 0;
 }
 
 /**
@@ -100,6 +131,7 @@ function boxFor(bars, options) {
 function clearSnippet() {
   return `
     var PREFIX = ${JSON.stringify(HIGHLIGHT_PREFIX)};
+    var SESSION_PREFIX = ${JSON.stringify(SESSION_PREFIX)};
     var removed = [];
     var shapes = [];
     try { shapes = chart.getAllShapes() || []; } catch (e) { shapes = []; }
@@ -113,6 +145,7 @@ function clearSnippet() {
         text = props ? props.text : null;
       } catch (e) { continue; }
       if (typeof text !== 'string' || text.indexOf(PREFIX) !== 0) continue;
+      if (text.indexOf(SESSION_PREFIX) === 0) continue;   // the session marks are not ours
       try { chart.removeEntity(s.id); removed.push(s.id); } catch (e) {}
     }`;
 }
@@ -218,6 +251,8 @@ function markRequestFor(pattern) {
 }
 
 module.exports = {
-  HIGHLIGHT_PREFIX, highlightLabel, isTvcmShape, boxFor, barSecondsFrom, markRequestFor,
+  HIGHLIGHT_PREFIX, CARD_PREFIX, SESSION_PREFIX,
+  highlightLabel, isTvcmShape, isCardShape, isSessionShape, shapeText,
+  boxFor, barSecondsFrom, markRequestFor,
   highlightExpression, clearExpression,
 };

@@ -49,7 +49,9 @@ test('a label that happens to mention TVCM in the middle is still Jim’s', () =
 });
 
 test('the label carries the pattern name after the tag', () => {
-  assert.strictEqual(ch.highlightLabel('Three White Soldiers'), 'TVCM · Three White Soldiers');
+  // TVCM-58 split the tag: a card's box now says "card", so the session marks can be told
+  // apart from it and neither sweep removes the other's work.
+  assert.strictEqual(ch.highlightLabel('Three White Soldiers'), 'TVCM · card · Three White Soldiers');
   assert.ok(ch.isTvcmShape({ text: ch.highlightLabel('Hammer') }));
   // Whatever the AI called it, the tag still leads.
   assert.ok(ch.highlightLabel('').startsWith(ch.HIGHLIGHT_PREFIX));
@@ -96,7 +98,7 @@ test('the draw expression clears TVCM’s previous box before making a new one',
   assert.match(expr, /removeEntity/, 'it must clear its own first');
   assert.ok(expr.indexOf('removeEntity') < expr.indexOf('createMultipointShape'),
     'the clear must happen before the draw, or two boxes can exist at once');
-  assert.match(expr, /TVCM · Three White Soldiers/);
+  assert.match(expr, /TVCM · card · Three White Soldiers/);
   assert.match(expr, /rectangle/);
 });
 
@@ -220,4 +222,53 @@ test('the draw expression AWAITS createMultipointShape, so ok means a real id', 
   const expr = ch.highlightExpression({ bars: BARS, label: 'x', barSeconds: 60 });
   assert.match(expr, /async\s*\(\s*\)\s*=>/, 'the expression must be async to await the create');
   assert.match(expr, /await\s+chart\.createMultipointShape/, 'the create must be awaited');
+});
+
+// ── TVCM-58: two families of mark that must not remove each other ────────
+//
+// v0.3.0 puts two kinds of TVCM drawing on the chart at once: the single box from a
+// pattern CARD, and the session-wide marks from "Show today's patterns". Each must clear
+// only its own, or one feature silently deletes the other's work.
+//
+// Both still live under the "TVCM · " family, which is still the only thing TVCM will
+// ever remove — Jim's own drawings are outside it and stay outside it.
+
+test('the card box and the session marks are told apart by their tag', () => {
+  assert.strictEqual(ch.CARD_PREFIX,    'TVCM · card · ');
+  assert.strictEqual(ch.SESSION_PREFIX, 'TVCM · session · ');
+
+  const card    = { text: 'TVCM · card · Three White Soldiers' };
+  const session = { text: 'TVCM · session · 3WS +4.25' };
+  assert.strictEqual(ch.isCardShape(card), true);
+  assert.strictEqual(ch.isCardShape(session), false, 'Clear on a card must not touch session marks');
+  assert.strictEqual(ch.isSessionShape(session), true);
+  assert.strictEqual(ch.isSessionShape(card), false, 'Hide all must not touch the card box');
+  // Both are still TVCM's, and so still removable by TVCM.
+  assert.strictEqual(ch.isTvcmShape(card), true);
+  assert.strictEqual(ch.isTvcmShape(session), true);
+});
+
+test("Jim's drawings are outside both families, whatever they say", () => {
+  for (const bad of [JIMS_ARROW, JIMS_FIB, null, {}, { text: 'TVCM' },
+                     { text: 'my TVCM · card · note' }, { text: ' TVCM · session · x' }]) {
+    assert.strictEqual(ch.isCardShape(bad), false, JSON.stringify(bad));
+    assert.strictEqual(ch.isSessionShape(bad), false, JSON.stringify(bad));
+  }
+});
+
+test('a v0.2.9 box left over from before the split is cleared by the CARD sweep', () => {
+  // The old tag was a bare "TVCM · <name>". An orphan of one must not be stranded on the
+  // chart for ever, and it was a card box, so the card sweep is the one that owns it.
+  const legacy = { text: 'TVCM · Three White Soldiers' };
+  assert.strictEqual(ch.isCardShape(legacy), true, 'the card sweep adopts the old tag');
+  assert.strictEqual(ch.isSessionShape(legacy), false, 'the session sweep must not');
+});
+
+test('the card expressions only ever sweep card shapes', () => {
+  const expr = ch.highlightExpression({ bars: BARS, label: 'x', barSeconds: 60 });
+  for (const e of [expr, ch.clearExpression()]) {
+    assert.ok(!/removeAllShapes/.test(e));
+    assert.match(e, /SESSION_PREFIX|session · /, 'it must know what to leave alone');
+  }
+  assert.match(expr, /TVCM · card · x/, 'the new box carries the card tag');
 });
