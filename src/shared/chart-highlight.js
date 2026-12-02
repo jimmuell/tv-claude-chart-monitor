@@ -126,7 +126,10 @@ function highlightExpression(input) {
   const box = boxFor(i.bars, { barSeconds: i.barSeconds });
   if (!box) return null;
   const label = highlightLabel(i.label);
-  return `(() => {
+  // async because createMultipointShape returns a PROMISE: unawaited, `out.id` became the
+  // promise object, which is truthy, so `ok` was reported without the shape being
+  // confirmed and the id came back as {}. tv-reader evaluates with awaitPromise.
+  return `(async () => {
   var out = { ok: false };
   try {
     var api = window.TradingViewApi;
@@ -138,7 +141,7 @@ ${clearSnippet()}
       { time: ${box.fromTime}, price: ${box.high} },
       { time: ${box.toTime}, price: ${box.low} }
     ];
-    out.id = chart.createMultipointShape(points, {
+    out.id = await chart.createMultipointShape(points, {
       shape: 'rectangle',
       text: ${JSON.stringify(label)},
       lock: true,

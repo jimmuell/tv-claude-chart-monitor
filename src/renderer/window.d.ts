@@ -1,4 +1,4 @@
-import type { AnalysisResult, AnalysisStatus, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus } from '../shared/types';
+import type { AnalysisResult, AnalysisStatus, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult } from '../shared/types';
 
 declare global {
   interface Window {
@@ -25,6 +25,8 @@ declare global {
       onPnlUpdate(cb: (snapshot: PnlSnapshot) => void): () => void;
       exportToDrive(): Promise<{ filePath?: string; cancelled?: boolean }>;
       writePatternMarkers(markers: import('../shared/types').PatternMarker[]): Promise<void>;
+      markPatternOnChart(payload: ChartMarkPayload): Promise<ChartMarkResult>;
+      clearPatternOnChart(): Promise<ChartMarkResult>;
       createAlert(payload: AlertCreatePayload): Promise<AlertCreateResult>;
       removeAlert(price: number): Promise<void>;
       testAutoTrade(direction: 'long' | 'short', stop: number, target: number, entry: number): Promise<AutoTradeAttempt>;

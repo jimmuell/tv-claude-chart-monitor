@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus } from '../shared/types';
+import { IPC, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult } from '../shared/types';
 
 contextBridge.exposeInMainWorld('api', {
   requestAnalysis: () => ipcRenderer.invoke(IPC.ANALYZE_RUN),
@@ -60,6 +60,10 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke(IPC.GDRIVE_EXPORT),
   writePatternMarkers: (markers: PatternMarker[]): Promise<void> =>
     ipcRenderer.invoke(IPC.ANNOTATE_PATTERN_MARKERS, markers),
+  markPatternOnChart: (payload: ChartMarkPayload): Promise<ChartMarkResult> =>
+    ipcRenderer.invoke(IPC.CHART_MARK_SHOW, payload),
+  clearPatternOnChart: (): Promise<ChartMarkResult> =>
+    ipcRenderer.invoke(IPC.CHART_MARK_CLEAR),
   createAlert: (payload: AlertCreatePayload): Promise<AlertCreateResult> =>
     ipcRenderer.invoke(IPC.ALERT_CREATE, payload),
   removeAlert: (price: number): Promise<void> =>

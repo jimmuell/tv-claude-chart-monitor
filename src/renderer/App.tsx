@@ -5,6 +5,7 @@ import type { AnalysisResult, CommentaryResult, SetupVerdict, KeyLevel, LevelAnn
 import { parsePrice } from '../shared/utils';
 // TVCM-55. Both are ES modules: the renderer may not load CommonJS (TVCM-46).
 import { PatternDetail, PatternLibraryView, PatternWhere } from './PatternView';
+import { nextMarkState } from '../shared/chart-mark.mjs';
 import SettingsPanel from './SettingsPanel';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
@@ -280,6 +281,15 @@ function hptBiasColor(bias: HighestProbabilityTrade['bias']): string {
   return 'var(--text-secondary)';
 }
 
+/** A chart-marking error code turned into something Jim can act on. */
+function markFailure(code: string | undefined): string {
+  switch (code) {
+    case 'TVCM-CHART-NO-BARS':  return 'No candles are attached to this card yet.';
+    case 'TVCM-CHART-NO-CHART': return 'No chart is open in TradingView.';
+    default:                    return 'Could not draw on the chart.';
+  }
+}
+
 function patternSignalStyle(signal: CandlestickPattern['signal']): { label: string; color: string } {
   switch (signal) {
     case 'bullish':  return { label: '▲ Bullish', color: 'var(--accent)' };
@@ -303,6 +313,42 @@ const CommentaryCard: React.FC<{
   /** Which pattern card is expanded, by index. Null when all are collapsed. */
   const [openPattern, setOpenPattern] = React.useState<number | null>(null);
   const [libraryOpen, setLibraryOpen] = React.useState(false);
+  /** Which pattern card is boxed on Jim's chart, by index. At most one, ever (TVCM-57). */
+  const [markedPattern, setMarkedPattern] = React.useState<number | null>(null);
+  const [markPending, setMarkPending]     = React.useState(false);
+  const [markError, setMarkError]         = React.useState<string | null>(null);
+
+  // A new analysis replaces the cards, so whatever is boxed on the chart is about candles
+  // that are no longer on screen in the panel. Take it off rather than leave it lying.
+  React.useEffect(() => {
+    setMarkedPattern(null);
+    setMarkError(null);
+    void window.api.clearPatternOnChart().catch(() => { /* the chart may be unreachable */ });
+  }, [commentary]);
+
+  // Leaving the panel must not leave a box behind either.
+  React.useEffect(() => () => { void window.api.clearPatternOnChart().catch(() => {}); }, []);
+
+  /** Box this card's candles, or take the box away when it is already this card's. */
+  const toggleMark = React.useCallback(async (index: number, pattern: CandlestickPattern) => {
+    const want = nextMarkState(markedPattern, index);
+    setMarkPending(true);
+    setMarkError(null);
+    try {
+      const res = want === null
+        ? await window.api.clearPatternOnChart()
+        : await window.api.markPatternOnChart({ pattern });
+      if (res && res.ok) {
+        setMarkedPattern(want);
+      } else {
+        setMarkError(markFailure(res?.error));
+      }
+    } catch {
+      setMarkError('Could not reach TradingView.');
+    } finally {
+      setMarkPending(false);
+    }
+  }, [markedPattern]);
 
   const {
     headline, objective, steps_what_happened,
@@ -377,7 +423,18 @@ const CommentaryCard: React.FC<{
                   <p className="pattern-meaning">{p.meaning}</p>
                   {/* Where to find it on the chart — on the collapsed face too. */}
                   <PatternWhere pattern={p} timeframe={timeframe ?? null} />
-                  {open && <PatternDetail pattern={p} onSeeAll={() => setLibraryOpen(true)} />}
+                  {open && (
+                    <PatternDetail
+                      pattern={p}
+                      onSeeAll={() => setLibraryOpen(true)}
+                      mark={{
+                        marked:  markedPattern === i,
+                        pending: markPending,
+                        error:   markedPattern === i || markError ? markError : null,
+                        toggle:  () => { void toggleMark(i, p); },
+                      }}
+                    />
+                  )}
                 </div>
               );
             })}

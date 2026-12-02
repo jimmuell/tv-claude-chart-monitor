@@ -1,6 +1,7 @@
 import React from 'react';
 import type { CandlestickPattern, OhlcBar } from '../shared/types';
 import * as lib from '../shared/pattern-library.mjs';
+import { canMark } from '../shared/chart-mark.mjs';
 
 /**
  * The learning half of a pattern card: the real candles it is about, a checklist ticked
@@ -94,8 +95,22 @@ export function PatternWhere({ pattern, timeframe }: {
   return <div className="pattern-where" title="Find these candles on the chart">{where}</div>;
 }
 
+/** How a pattern card drives the box on Jim's TradingView chart. */
+export interface MarkCtrl {
+  /** True when THIS card is the one currently boxed on the chart. */
+  marked:  boolean;
+  /** Press: box this card's candles, or take the box away if it is already this card. */
+  toggle:  () => void;
+  /** Set while the chart is being written to, so the button cannot be double-pressed. */
+  pending: boolean;
+  /** What went wrong on the last press, in Jim's words. Null when it worked. */
+  error:   string | null;
+}
+
 /** The expanded body of a pattern card: candles, checklist, diagram and plain English. */
-export function PatternDetail({ pattern, onSeeAll }: { pattern: CandlestickPattern; onSeeAll: () => void }) {
+export function PatternDetail({ pattern, onSeeAll, mark }: {
+  pattern: CandlestickPattern; onSeeAll: () => void; mark?: MarkCtrl;
+}) {
   const view = pattern.view;
   const entry = view ? lib.libraryEntry(view.tag) : null;
   const checks = view && entry ? lib.runChecklist(view.tag, view.bars as unknown[]) : [];
@@ -138,6 +153,26 @@ export function PatternDetail({ pattern, onSeeAll }: { pattern: CandlestickPatte
         <div className="pattern-prose">
           <p><strong>What it usually means.</strong> {entry.usually}</p>
           <p><strong>What would cancel it.</strong> {entry.cancels}</p>
+        </div>
+      )}
+
+      {mark && canMark(pattern) && (
+        <div className="pattern-mark-row">
+          <button
+            className={`pattern-mark${mark.marked ? ' on' : ''}`}
+            onClick={mark.toggle}
+            disabled={mark.pending}
+            title={mark.marked
+              ? 'Take the box off the chart'
+              : 'Draw a box around these candles on your TradingView chart'}>
+            {mark.pending ? 'Working…' : mark.marked ? '✕ Clear from chart' : '▢ Show on chart'}
+          </button>
+          {mark.marked && !mark.error && (
+            <span className="pattern-mark-note">
+              Boxed on your chart. If TradingView is behind another window it appears when you switch to it.
+            </span>
+          )}
+          {mark.error && <span className="pattern-mark-error">{mark.error}</span>}
         </div>
       )}
 

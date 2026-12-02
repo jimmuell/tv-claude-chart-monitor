@@ -209,3 +209,15 @@ test('a one-candle pattern still gets a bar width, from its context candles', ()
   assert.strictEqual(req.barSeconds, 60);
   assert.strictEqual(req.bars.length, 1);
 });
+
+
+test('the draw expression AWAITS createMultipointShape, so ok means a real id', () => {
+  // Measured live 2026-12-02: createMultipointShape returns a PROMISE. Unawaited, the
+  // expression set out.id to the promise object — which JSON.stringify writes as {} and
+  // which is truthy, so `ok: true` was reported without anything having been confirmed,
+  // and the id came back useless. The box was still created, so the bug was invisible
+  // until the returned id was read.
+  const expr = ch.highlightExpression({ bars: BARS, label: 'x', barSeconds: 60 });
+  assert.match(expr, /async\s*\(\s*\)\s*=>/, 'the expression must be async to await the create');
+  assert.match(expr, /await\s+chart\.createMultipointShape/, 'the create must be awaited');
+});

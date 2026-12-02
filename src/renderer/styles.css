@@ -1455,3 +1455,26 @@ body {
   margin-top: 3px; font-size: 10px; color: var(--text-secondary);
   font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
 }
+
+/* "Show on chart" — boxes a pattern's own candles on Jim's TradingView chart (TVCM-57). */
+.pattern-mark-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 2px;
+}
+.pattern-mark {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.pattern-mark:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.pattern-mark.on { border-color: var(--accent); color: var(--accent); }
+.pattern-mark:disabled { opacity: 0.5; cursor: default; }
+.pattern-mark-note  { font-size: 10px; color: var(--text-secondary); flex: 1 1 140px; }
+.pattern-mark-error { font-size: 10px; color: var(--bearish); flex: 1 1 140px; }

@@ -23,7 +23,7 @@ import { analysisErrorPayload } from './status-payload';
 import { runStartupStep, startupFailureText, type StartupFailure } from './startup-guard';
 import { RecommendationStore } from './recommendation-store';
 import { GradeRunner } from './grade-runner';
-import type { AnalysisResult, PatternMarker, AlertCreatePayload, AutoTradeOutcome, AutoTradeStatus, OrderImportState } from '../shared/types';
+import type { AnalysisResult, PatternMarker, AlertCreatePayload, AutoTradeOutcome, AutoTradeStatus, OrderImportState, ChartMarkPayload, ChartMarkResult } from '../shared/types';
 import { Scheduler } from './scheduler';
 import { IPC } from '../shared/types';
 import { parsePrice } from '../shared/utils';
@@ -485,6 +485,13 @@ const { detectSkippedBars } = require(path.join(app.getAppPath(), 'src/shared/pa
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+// TVCM-57: builds the page expressions that box a pattern's candles on Jim's chart.
+const chartHighlight = require(path.join(app.getAppPath(), 'src/shared/chart-highlight.js')) as {
+  markRequestFor(pattern: unknown): { bars: unknown[]; label: string; barSeconds: number } | null;
+  highlightExpression(input: { bars: unknown[]; label: string; barSeconds?: number }): string | null;
+  clearExpression(): string;
+};
+
 const { evaluateRules, rulesVersion } = require(path.join(app.getAppPath(), 'src/shared/rules')) as {
   evaluateRules(call: { setup_key: string | null; confidence: number | null; bar_time: number },
                 rules: unknown): { blocked: boolean; reason: string | null };
@@ -1494,6 +1501,35 @@ app.on('ready', () => {
   // IPC: candle pattern markers
   ipcMain.handle(IPC.ANNOTATE_PATTERN_MARKERS, async (_e, markers: PatternMarker[]) => {
     await writePatternMarkers(markers);
+  });
+
+  // IPC: box one pattern's own candles on Jim's chart (TVCM-57).
+  //
+  // The expression clears TVCM's previous box before drawing, so at most one mark exists
+  // at a time, and it only ever removes shapes carrying TVCM's tag — Jim's own drawings
+  // are never touched. If TradingView's window is backgrounded its renderer is parked and
+  // the box paints the moment he switches to the chart; the call still succeeds.
+  ipcMain.handle(IPC.CHART_MARK_SHOW, async (_e, payload: ChartMarkPayload): Promise<ChartMarkResult> => {
+    try {
+      const request = chartHighlight.markRequestFor(payload?.pattern);
+      if (!request) return { ok: false, error: 'TVCM-CHART-NO-BARS' };
+      const expr = chartHighlight.highlightExpression(request);
+      if (!expr) return { ok: false, error: 'TVCM-CHART-NO-BARS' };
+      const raw = (await evalPage(expr)) as string;
+      return JSON.parse(raw) as ChartMarkResult;
+    } catch (e) {
+      return { ok: false, error: 'TVCM-CHART-DRAW-FAILED', message: e instanceof Error ? e.message : String(e) };
+    }
+  });
+
+  // IPC: take TVCM's box off the chart, and nothing else.
+  ipcMain.handle(IPC.CHART_MARK_CLEAR, async (): Promise<ChartMarkResult> => {
+    try {
+      const raw = (await evalPage(chartHighlight.clearExpression())) as string;
+      return JSON.parse(raw) as ChartMarkResult;
+    } catch (e) {
+      return { ok: false, error: 'TVCM-CHART-CLEAR-FAILED', message: e instanceof Error ? e.message : String(e) };
+    }
   });
 
   // IPC: register a local price-crossing alert for a level

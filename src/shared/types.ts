@@ -55,6 +55,9 @@ export const IPC = {
   CORRECTION_SUGGESTION:     'correction:suggestion',
   /** Paper only: empties TVCM's own copy of the paper fills, at Jim's request. */
   PAPER_JOURNAL_FRESH:       'paperJournal:fresh',
+  /** TVCM-57: box a pattern's own candles on Jim's chart, and take the box away again. */
+  CHART_MARK_SHOW:           'chartMark:show',
+  CHART_MARK_CLEAR:          'chartMark:clear',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -135,6 +138,24 @@ export interface OhlcBar {
   high:  number;
   low:   number;
   close: number;
+}
+
+/**
+ * What the panel asks the chart to mark: the pattern card itself. The main process works
+ * out the box from `view.bars` and the bar width from `view.chart`, so the renderer never
+ * has to know how a box is built.
+ */
+export interface ChartMarkPayload {
+  pattern: CandlestickPattern;
+}
+
+/** What came back. `removed` lists the TVCM shapes the call took off the chart. */
+export interface ChartMarkResult {
+  ok:       boolean;
+  id?:      string | null;
+  removed?: string[];
+  error?:   string;
+  message?: string;
 }
 
 export interface PatternMarker {
