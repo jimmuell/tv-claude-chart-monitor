@@ -16,6 +16,23 @@
  * interface expresses a box bounded by two candle times. Adding one would mean new Pine
  * inputs, a new slot layout and a redraw of the indicator, to arrive somewhere worse.
  *
+ * **TVCM-56 said this box "does not render". That was wrong, and the mistake is worth
+ * keeping written down.** The box was drawn correctly every time; Jim's TradingView window
+ * was occluded behind a full-screen remote-desktop session, so its renderer was parked —
+ * `document.visibilityState` "hidden" and ZERO animation frames in 600ms. The chart canvas
+ * had not repainted since before the shape existed, so every screenshot showed a stale
+ * frame and every marker type "failed" in exactly the same way. That identical failure was
+ * the clue: a box, an arrow and a line of text do not all break the same way.
+ *
+ * Re-measured on 2026-12-02 with the renderer woken through CDP
+ * (`Emulation.setFocusEmulationEnabled`, which does not move, raise or focus the window):
+ * arrow_down, arrow_up, text, balloon, note and rectangle all render. Removing the six
+ * changed 70,878 pixels. Nothing in this file needed fixing — only the conclusion about it.
+ *
+ * In normal use TVCM asks for a mark while Jim is looking at TVCM, so TradingView is
+ * backgrounded and parked; the shape is registered immediately and paints the moment he
+ * switches to the chart, which is the moment he wants to see it.
+ *
  * **The rule that matters more than the drawing.** Jim already has his own drawings on
  * that chart — an arrow and a fib retracement, read the same day. Clear must remove
  * TVCM's highlight and nothing else, ever. So every box TVCM creates is labelled with a
@@ -168,7 +185,36 @@ ${clearSnippet()}
 })()`;
 }
 
+/** The bar interval these candles sit on, in seconds: the median gap between them. */
+function barSecondsFrom(bars) {
+  const rows = Array.isArray(bars) ? bars.filter(Boolean) : [];
+  const times = rows.map(b => Number(b.time)).filter(t => Number.isFinite(t)).sort((a, b) => a - b);
+  const gaps = [];
+  for (let i = 1; i < times.length; i++) { const g = times[i] - times[i - 1]; if (g > 0) gaps.push(g); }
+  if (gaps.length === 0) return null;      // one candle, or none: not knowable, so not guessed
+  gaps.sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)];   // the median, so one session gap cannot win
+}
+
+/**
+ * What a pattern card asks the chart to mark: its own candles, its name, and how wide a
+ * bar is. Null when the card has no candles behind it, so a button can be hidden rather
+ * than drawn and then fail.
+ */
+function markRequestFor(pattern) {
+  const view = pattern && typeof pattern === 'object' ? pattern.view : null;
+  const bars = view && Array.isArray(view.bars) ? view.bars.filter(Boolean) : [];
+  if (bars.length === 0) return null;
+  // A one-candle pattern has no gap of its own, so the surrounding candles supply the width.
+  const context = view && Array.isArray(view.chart) && view.chart.length > 1 ? view.chart : bars;
+  return {
+    bars,
+    label: String(pattern.name || (view && view.tag) || 'pattern'),
+    barSeconds: barSecondsFrom(context) || 60,
+  };
+}
+
 module.exports = {
-  HIGHLIGHT_PREFIX, highlightLabel, isTvcmShape, boxFor,
+  HIGHLIGHT_PREFIX, highlightLabel, isTvcmShape, boxFor, barSecondsFrom, markRequestFor,
   highlightExpression, clearExpression,
 };

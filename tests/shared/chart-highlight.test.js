@@ -159,3 +159,53 @@ test('the label is escaped, so a quote in a pattern name cannot break the expres
   assert.ok(expr.includes(JSON.stringify(ch.highlightLabel('the "big" one\'s \\ pattern'))),
     'the label must go in as JSON, not as raw text');
 });
+
+// ── TVCM-57: how wide is a bar, and what does a card ask for ─────────────
+//
+// TVCM-56 recorded that createMultipointShape "does not render" on TradingView Desktop
+// 3.5.1. That was measured wrong. Jim's TradingView window was occluded behind a
+// full-screen remote-desktop session, so its renderer was parked — document.visibilityState
+// "hidden", ZERO animation frames in 600ms — and the chart canvas had not repainted since
+// before the shape was created. Every screenshot showed a stale frame, which is why the
+// box, the arrows and the text all "failed" identically.
+//
+// Measured again on 2026-12-02 with the renderer woken (Emulation.setFocusEmulationEnabled,
+// which does not move, raise or focus the window): arrow_down, arrow_up, text, balloon,
+// note and rectangle ALL render. 70,878 pixels changed when the six were removed.
+
+test('the bar interval is read from the candles themselves', () => {
+  const at = (n) => ({ time: 1796000000 + n * 300, high: 1, low: 0 });
+  assert.strictEqual(ch.barSecondsFrom([at(0), at(1), at(2)]), 300, '5m bars');
+  assert.strictEqual(ch.barSecondsFrom([at(0), at(1)]), 300);
+  // A session gap must not become "the bar size" — the median ignores one outlier.
+  assert.strictEqual(ch.barSecondsFrom([at(0), at(1), at(2), { time: 1796000000 + 90000 }]), 300);
+});
+
+test('a bar interval that cannot be told is null, not a guess', () => {
+  for (const bad of [null, undefined, [], [{ time: 1796000000 }], 'nope']) {
+    assert.strictEqual(ch.barSecondsFrom(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('a card with candles becomes a mark request; one without becomes nothing', () => {
+  const bars = [
+    { time: 1796000000, open: 1, high: 4, low: 0, close: 3 },
+    { time: 1796000300, open: 3, high: 6, low: 2, close: 5 },
+  ];
+  const req = ch.markRequestFor({ name: 'Bullish Engulfing', view: { tag: 'bullish-engulfing', bars, chart: bars } });
+  assert.strictEqual(req.label, 'Bullish Engulfing');
+  assert.strictEqual(req.barSeconds, 300);
+  assert.deepStrictEqual(req.bars, bars);
+
+  for (const bad of [null, undefined, {}, { name: 'x' }, { name: 'x', view: { bars: [] } }]) {
+    assert.strictEqual(ch.markRequestFor(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('a one-candle pattern still gets a bar width, from its context candles', () => {
+  // Its own single bar has no gap to measure, so the surrounding chart supplies it.
+  const chart = [0, 1, 2, 3].map(n => ({ time: 1796000000 + n * 60, high: 1, low: 0 }));
+  const req = ch.markRequestFor({ name: 'Hammer', view: { tag: 'hammer', bars: [chart[2]], chart } });
+  assert.strictEqual(req.barSeconds, 60);
+  assert.strictEqual(req.bars.length, 1);
+});
