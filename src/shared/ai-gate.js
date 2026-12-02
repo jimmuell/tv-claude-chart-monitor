@@ -185,10 +185,115 @@ function hhmm(minutes) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+// ---------------------------------------------------------------------------
+// TVCM-61 — what mode is TVCM in, and saying so plainly
+// ---------------------------------------------------------------------------
+//
+// Outside the window nothing happened on its own and the panel never said so. A quiet
+// panel looks exactly like a broken one — which is how TVCM-59 began — so the mode is
+// decided once here and displayed in both the panel strip and the tray.
+
+/** The weekday index at which the futures week ends, and the hours that bound it. */
+const SESSION_OPEN_HOUR  = 17;   // Sunday 17:00 CT the week opens
+const DAILY_CLOSE_HOUR   = 16;   // 16:00-17:00 CT is the maintenance break
+
+/**
+ * Is the futures market actually trading at this instant? The weekly shape (Sun 17:00 CT
+ * to Fri 16:00 CT less the daily break) AND the CME calendar, which `session-clock.js`
+ * does not know about: a holiday is a weekday on which nothing trades.
+ */
+function marketOpen(now) {
+  const { minutes, weekday, date } = chicagoClock(now);
+  const hour = Math.floor(minutes / 60);
+  if (cme.isFullClose(date)) return false;
+  if (weekday === 6) return false;                               // Saturday
+  if (weekday === 0) return hour >= SESSION_OPEN_HOUR;           // Sunday opens at 17:00
+  if (weekday === 5 && hour >= DAILY_CLOSE_HOUR) return false;   // Friday shuts at 16:00
+  if (hour >= DAILY_CLOSE_HOUR && hour < SESSION_OPEN_HOUR) return false;  // daily break
+  const early = cme.earlyCloseMinutes(date);
+  if (early !== null && minutes >= early) return false;          // the day ended sooner
+  return true;
+}
+
+/** Why the market is shut, in words Jim can act on, or null while it is trading. */
+function marketClosedWhy(now) {
+  const { minutes, weekday, date } = chicagoClock(now);
+  const hour = Math.floor(minutes / 60);
+  if (cme.isFullClose(date)) return cme.holidayName(date) || 'holiday';
+  if (weekday === 6) return 'weekend';
+  if (weekday === 0 && hour < SESSION_OPEN_HOUR) return 'weekend';
+  if (weekday === 5 && hour >= DAILY_CLOSE_HOUR) return 'weekend';
+  if (hour >= DAILY_CLOSE_HOUR && hour < SESSION_OPEN_HOUR) return 'daily break';
+  const early = cme.earlyCloseMinutes(date);
+  if (early !== null && minutes >= early) {
+    return `early close ${spokenTime(hhmm(early))} CT — ${cme.holidayName(date) || 'early close'}`;
+  }
+  return null;
+}
+
+/** The Chicago wall-clock time the automatic window ends today, as minutes past midnight. */
+function autoEndMinutes(settings, now) {
+  const w = autoWindow(settings);
+  const early = cme.earlyCloseMinutes(chicagoClock(now).date);
+  return early === null ? w.endMinutes : Math.min(w.endMinutes, early);
+}
+
+/** "9:17 AM CT" for an instant, or a plain phrase when there is nothing to show. */
+function clockLabel(at) {
+  if (at === null || at === undefined || !Number.isFinite(Number(at))) return 'none yet';
+  const { minutes } = chicagoClock(Number(at));
+  const h24 = Math.floor(minutes / 60), m = minutes % 60;
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${h24 < 12 ? 'AM' : 'PM'} CT`;
+}
+
+/**
+ * The one description of TVCM's analysis mode, for the panel strip and the tray.
+ *
+ * `extra.lastAnalysisAt` is an epoch-ms instant, shown in every mode because "when did
+ * this last update" is the question a quiet panel raises.
+ */
+function describeMode(settings, now, extra) {
+  const ex = extra || {};
+  const offHoursOn = !!(settings && settings.autoOffHours);
+  const lastAnalysisText = clockLabel(ex.lastAnalysisAt);
+  const base = { autoOffHours: offHoursOn, lastAnalysisText,
+                 manualAllowed: aiManualAllowed(settings), canAutoOffHours: false };
+
+  if (!aiAllowed(settings)) {
+    return { ...base, mode: 'off', manualAllowed: false,
+             headline: 'AI ANALYSIS OFF · nothing is sent to a provider' };
+  }
+  const why = marketClosedWhy(now);
+  if (why !== null) {
+    return { ...base, mode: 'closed', headline: `MARKET CLOSED · ${why} · Refresh still works` };
+  }
+  if (isTradingDay(now) && insideAutoWindow(settings, now)) {
+    const end = spokenTime(hhmm(autoEndMinutes(settings, now)));
+    const ampm = autoEndMinutes(settings, now) < 720 ? 'AM' : 'PM';
+    return { ...base, mode: 'auto', headline: `AUTO · every bar · until ${end} ${ampm} CT` };
+  }
+  if (offHoursOn) {
+    const w = autoWindow(settings);
+    const start = `${spokenTime(w.start)} ${w.startMinutes < 720 ? 'AM' : 'PM'}`;
+    return { ...base, mode: 'auto-offhours', canAutoOffHours: true,
+             headline: `AUTO off-hours ON · every bar · turns off at ${start}` };
+  }
+  return { ...base, mode: 'manual', canAutoOffHours: true,
+           headline: 'MANUAL (off-hours) · press Refresh — or turn on Auto off-hours' };
+}
+
+/** The same state as one line for the tray menu. */
+function trayModeLine(settings, now, extra) {
+  const m = describeMode(settings, now, extra);
+  return `${m.headline} · last ${m.lastAnalysisText}`.replace(/\s+/g, ' ').trim();
+}
+
 module.exports = {
   AI_OFF_MESSAGE, AI_OFF_REASON, AI_OFF_CODE, AI_OUTSIDE_WINDOW_CODE,
   DEFAULT_AUTO_START, DEFAULT_AUTO_END,
   parseHhMm, spokenTime, chicagoClock, autoWindow, isTradingWeekday, isTradingDay,
   insideAutoWindow,
   aiAllowed, aiAutoAllowed, aiManualAllowed, aiOffReason, autoWindowText, autoStatusText,
+  marketOpen, marketClosedWhy, autoEndMinutes, clockLabel, describeMode, trayModeLine,
 };

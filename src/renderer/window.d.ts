@@ -12,7 +12,8 @@ declare global {
       toggleLevel(slotIndex: number, price: number, kind: string, label: string, visible: number, priority: string): Promise<void>;
       drawAllLevels(levels: LevelAnnotation[]): Promise<void>;
       clearAllLevels(): Promise<void>;
-      getAiWindowStatus(): Promise<{ enabled: boolean; autoOpen: boolean; sentence: string }>;
+      getAiWindowStatus(): Promise<{ enabled: boolean; autoOpen: boolean; sentence: string;
+                                     mode?: import('../shared/types').AiMode }>;
       getSettings(): Promise<AppSettings>;
       updateSettings(partial: Partial<AppSettings>): Promise<AppSettings>;
       pauseScheduler(): Promise<void>;

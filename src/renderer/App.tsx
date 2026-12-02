@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { liveSafetyBanner } from '../shared/live-safety';
 import ErrorBoundary from './ErrorBoundary';
-import type { AnalysisResult, CommentaryResult, SetupVerdict, KeyLevel, LevelAnnotation, HighestProbabilityTrade, PnlSnapshot, CandlestickPattern, AlertCreatePayload, AlertCreateResult, AutoTradeStatus } from '../shared/types';
+import type { AiMode, AnalysisResult, CommentaryResult, SetupVerdict, KeyLevel, LevelAnnotation, HighestProbabilityTrade, PnlSnapshot, CandlestickPattern, AlertCreatePayload, AlertCreateResult, AutoTradeStatus } from '../shared/types';
 import { parsePrice } from '../shared/utils';
 // TVCM-55. Both are ES modules: the renderer may not load CommonJS (TVCM-46).
 import { PatternDetail, PatternLibraryView, PatternWhere, SessionPatternsPanel } from './PatternView';
@@ -753,6 +753,38 @@ function mapLoadingMessage(status: string): string {
 
 type UIStatus = 'idle' | 'loading' | 'complete' | 'error';
 
+/**
+ * The mode strip: what TVCM is doing right now, and when it last did it (TVCM-61).
+ *
+ * It is always visible in the analysis view, because a panel that is quiet because it is
+ * off-hours looks exactly like a panel that is quiet because it is broken — which is how
+ * TVCM-59 started. The switch is only offered where it would actually change something.
+ */
+const ModeStrip: React.FC<{
+  mode: AiMode | null;
+  onToggleOffHours: (on: boolean) => void;
+  busy: boolean;
+}> = ({ mode, onToggleOffHours, busy }) => {
+  if (!mode) return null;
+  return (
+    <div className={`mode-strip mode-${mode.mode}`}>
+      <span className="mode-headline">{mode.headline}</span>
+      <span className="mode-last">last {mode.lastAnalysisText}</span>
+      {mode.canAutoOffHours && (
+        <label className="mode-switch" title="Analyse every bar outside 7:30–4:30 as well">
+          <input
+            type="checkbox"
+            checked={mode.autoOffHours}
+            disabled={busy}
+            onChange={(e) => onToggleOffHours(e.target.checked)}
+          />
+          Auto off-hours
+        </label>
+      )}
+    </div>
+  );
+};
+
 const App: React.FC = () => {
   const [view, setView]                     = useState<'analysis' | 'settings'>('analysis');
   /** AI chart analysis. Off since TVCM-44; the panel says so instead of showing nothing. */
@@ -766,6 +798,9 @@ const App: React.FC = () => {
    */
   const [autoWindowOpen, setAutoWindowOpen]         = useState(true);
   const [autoWindowSentence, setAutoWindowSentence] = useState('');
+  /** Which mode TVCM is in, for the strip at the top of the panel (TVCM-61). */
+  const [aiMode, setAiMode] = useState<AiMode | null>(null);
+  const [offHoursBusy, setOffHoursBusy] = useState(false);
   const [uiStatus, setUiStatus]             = useState<UIStatus>('idle');
   const [loadingMessage, setLoadingMessage] = useState('');
   const [result, setResult]                 = useState<AnalysisResult | null>(null);
@@ -829,9 +864,12 @@ const App: React.FC = () => {
       setAutoWindowOpen(w.autoOpen);
       setAutoWindowSentence(w.sentence);
       setAiEnabled(w.enabled);
+      if (w.mode) setAiMode(w.mode);
     }).catch(() => {});
     read();
-    const t = setInterval(read, 60_000);
+    // Every 20s rather than every minute: the strip carries "last analysed", and a strip
+    // that is itself a minute stale is the thing this feature exists to prevent.
+    const t = setInterval(read, 20_000);
     return () => { alive = false; clearInterval(t); };
   }, []);
 
@@ -1309,6 +1347,17 @@ const App: React.FC = () => {
     return <div className="body"><p className="placeholder-text">No analysis yet. Click refresh to capture.</p></div>;
   };
 
+  /** Turn automatic off-hours analysis on or off, and show the new mode straight away. */
+  const handleToggleOffHours = async (on: boolean) => {
+    setOffHoursBusy(true);
+    try {
+      await window.api.updateSettings({ autoOffHours: on, autoOffHoursSetAt: on ? Date.now() : null });
+      const w = await window.api.getAiWindowStatus();
+      if (w.mode) setAiMode(w.mode);
+    } catch { /* the strip will catch up on its next poll */ }
+    finally { setOffHoursBusy(false); }
+  };
+
   return (
     <div className="app">
       <header className="header">
@@ -1437,6 +1486,11 @@ const App: React.FC = () => {
           </div>
         )}
       </header>
+
+      {/* TVCM-61: what TVCM is doing, always visible, never a guess. */}
+      {view === 'analysis' && (
+        <ModeStrip mode={aiMode} onToggleOffHours={handleToggleOffHours} busy={offHoursBusy} />
+      )}
 
       {renderBody()}
 

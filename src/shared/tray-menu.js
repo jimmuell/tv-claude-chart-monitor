@@ -12,6 +12,10 @@
 function trayMenuTemplate(state) {
   const s = state || {};
   return [
+    // TVCM-61: which mode TVCM is in, and when it last analysed. A status line, not a
+    // command — Jim often works with the panel hidden, and that is exactly when "is this
+    // still running?" is hardest to answer.
+    ...(s.modeLine ? [{ label: s.modeLine, enabled: false }, { type: 'separator' }] : []),
     { id: 'togglePanel', label: s.panelVisible ? 'Hide Panel' : 'Show Panel' },
     { id: 'refreshNow',  label: 'Refresh Now' },
     { type: 'separator' },

@@ -1566,3 +1566,31 @@ body {
   white-space: nowrap;
   max-width: 100%;
 }
+
+/* TVCM-61 — the mode strip: what TVCM is doing right now, always visible. */
+.mode-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 10px;
+  font-size: 10px;
+  line-height: 1.4;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+}
+.mode-headline { font-weight: 600; letter-spacing: 0.2px; }
+.mode-last     { color: var(--text-secondary); margin-left: auto; }
+.mode-switch   { display: flex; align-items: center; gap: 4px; color: var(--text-secondary); cursor: pointer; }
+.mode-switch input { cursor: pointer; }
+
+.mode-auto          { border-left: 3px solid var(--accent); }
+.mode-auto .mode-headline          { color: var(--accent); }
+.mode-auto-offhours { border-left: 3px solid #f59e0b; }
+.mode-auto-offhours .mode-headline { color: #f59e0b; }
+.mode-manual        { border-left: 3px solid var(--text-secondary); }
+.mode-closed        { border-left: 3px solid var(--text-secondary); }
+.mode-closed .mode-headline        { color: var(--text-secondary); }
+.mode-off           { border-left: 3px solid var(--bearish); }
+.mode-off .mode-headline           { color: var(--bearish); }

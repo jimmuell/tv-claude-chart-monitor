@@ -24,7 +24,8 @@ import { runStartupStep, startupFailureText, type StartupFailure } from './start
 import { RecommendationStore } from './recommendation-store';
 import { GradeRunner } from './grade-runner';
 import type { AnalysisResult, PatternMarker, AlertCreatePayload, AutoTradeOutcome, AutoTradeStatus, OrderImportState, ChartMarkPayload, ChartMarkResult,
-  SessionPatternScan, SessionMarksRequest, SessionMarksResult, SessionPatternHit } from '../shared/types';
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult, SessionPatternHit,
+  AiMode } from '../shared/types';
 import { Scheduler } from './scheduler';
 import { IPC } from '../shared/types';
 import { parsePrice } from '../shared/utils';
@@ -156,12 +157,14 @@ function debounceSave(win: BrowserWindow): void {
 // ── Context menu ──────────────────────────────────────────────────────────
 
 const { trayMenuTemplate, escapeMenuLabel } = sharedModule('tray-menu.js') as {
-  trayMenuTemplate: (s: { panelVisible: boolean; alwaysOnTop: boolean; paperMode: boolean }) => TrayMenuItem[];
+  trayMenuTemplate: (s: { panelVisible?: boolean; alwaysOnTop?: boolean; paperMode?: boolean;
+                         modeLine?: string }) => TrayMenuItem[];
   escapeMenuLabel:  (label: string | undefined) => string;
 };
 
 interface TrayMenuItem {
-  id?: string; label?: string; type?: string; checked?: boolean; submenu?: TrayMenuItem[];
+  id?: string; label?: string; type?: string; checked?: boolean; enabled?: boolean;
+  submenu?: TrayMenuItem[];
 }
 
 /** What each tray menu id does. The template itself knows only labels and nesting. */
@@ -188,11 +191,20 @@ function toElectronTemplate(items: TrayMenuItem[], actions: Record<string, (chec
     if (item.type === 'separator') return { type: 'separator' as const };
     const out: Electron.MenuItemConstructorOptions = { label: escapeMenuLabel(item.label) };
     if (item.type === 'checkbox') { out.type = 'checkbox'; out.checked = item.checked; }
+    if (item.enabled === false) out.enabled = false;
     if (item.submenu) out.submenu = toElectronTemplate(item.submenu, actions);
     const action = item.id ? actions[item.id] : undefined;
     if (action) out.click = (mi) => action(!!mi.checked);
     return out;
   });
+}
+
+/** When the newest analysis landed, so every surface can say "last 9:17 AM CT". */
+let lastAnalysisAt: number | null = null;
+
+/** The one description of TVCM's analysis mode, for the panel strip and the tray. */
+function currentMode(): AiMode {
+  return aiGate.describeMode(getSettings(), Date.now(), { lastAnalysisAt });
 }
 
 function rebuildMenu(): void {
@@ -201,6 +213,7 @@ function rebuildMenu(): void {
     panelVisible: mainWindow.isVisible(),
     alwaysOnTop:  mainWindow.isAlwaysOnTop(),
     paperMode:    paperMode(),
+    modeLine:     aiGate.trayModeLine(getSettings(), Date.now(), { lastAnalysisAt }),
   });
   tray.setContextMenu(Menu.buildFromTemplate(toElectronTemplate(template, trayMenuActions())));
 }
@@ -792,6 +805,9 @@ const aiGate = sharedModule('ai-gate.js') as {
   aiOffReason: (settings: unknown) => string | null;
   autoWindowText: (settings: unknown) => string;
   autoStatusText: (settings: unknown, now?: number) => string | null;
+  marketOpen: (now?: number) => boolean;
+  describeMode: (settings: unknown, now?: number, extra?: unknown) => AiMode;
+  trayModeLine: (settings: unknown, now?: number, extra?: unknown) => string;
 };
 
 const correctionsLib = sharedModule('corrections.js') as {
@@ -1369,6 +1385,8 @@ app.on('ready', () => {
       // Stamp the lever verdict onto the result BEFORE pushing, so the panel can
       // say "Blocked: <rule>" instead of presenting it as an actionable call.
       recordAndGrade(result);
+      lastAnalysisAt = Date.now();
+      rebuildMenu();
       mainWindow?.webContents.send(IPC.ANALYSIS_PUSH, result);
       evaluateAutoTrade(result);
       if (getSettings().autoDraw) autoDrawResult(result);
@@ -1447,6 +1465,7 @@ app.on('ready', () => {
       enabled:  aiGate.aiAllowed(settings),
       autoOpen: aiGate.aiAutoAllowed(settings, Date.now()),
       sentence: aiGate.autoWindowText(settings),
+      mode:     currentMode(),
     };
   });
   ipcMain.handle(IPC.SETTINGS_GET, () => getSettings());

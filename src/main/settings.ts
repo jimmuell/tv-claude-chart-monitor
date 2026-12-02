@@ -44,6 +44,8 @@ const DEFAULTS: AppSettings = {
   liveFeedEnabled:         true,
   liveFeedPollSeconds:     5,
   patternOutcomeBars:      5,
+  autoOffHours:            false,
+  autoOffHoursSetAt:       null,
   paperMode:               false,
   prevDayBalance:          null,
   openingBalanceOverride:  null,

@@ -114,3 +114,28 @@ test('a missing paperMode state reads as off, never as on', () => {
   assert.strictEqual(trayMenuTemplate({}).find(i => i.id === 'paperMode').checked, false);
   assert.strictEqual(trayMenuTemplate().find(i => i.id === 'paperMode').checked, false);
 });
+
+// ── TVCM-61: the tray says which mode TVCM is in ────────────────────────
+//
+// The panel strip is the main place, but Jim often has the panel hidden — and a hidden
+// panel is exactly when "is this thing still running?" is hardest to answer. The tray
+// carries the same sentence in one line.
+
+test('the mode line is the first thing in the menu, and is not clickable', () => {
+  const items = trayMenuTemplate({ modeLine: 'AUTO · every bar · until 4:30 PM CT · last 9:17 AM CT' });
+  assert.strictEqual(items[0].label, 'AUTO · every bar · until 4:30 PM CT · last 9:17 AM CT');
+  assert.strictEqual(items[0].enabled, false, 'it is a status line, not a command');
+  assert.ok(!items[0].id, 'nothing to click means no id to wire');
+  assert.strictEqual(items[1].type, 'separator');
+});
+
+test('with no mode line the menu is exactly as it was', () => {
+  const before = trayMenuTemplate({});
+  assert.notStrictEqual(before[0].label, undefined);
+  assert.strictEqual(before[0].id, 'togglePanel', 'the old first item stays first');
+});
+
+test('the mode line never swallows an ampersand', () => {
+  const items = trayMenuTemplate({ modeLine: 'MARKET CLOSED · weekend & holiday' });
+  assert.strictEqual(escapeMenuLabel(items[0].label), 'MARKET CLOSED · weekend && holiday');
+});

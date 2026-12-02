@@ -249,6 +249,19 @@ export interface SessionMarksResult {
   scan?:   SessionPatternScan;
 }
 
+/** Which mode TVCM's analysis is in, decided once in ai-gate.js (TVCM-61). */
+export interface AiMode {
+  mode:             'off' | 'closed' | 'auto' | 'auto-offhours' | 'manual';
+  /** The strip's one sentence, e.g. "AUTO · every bar · until 4:30 PM CT". */
+  headline:         string;
+  /** "9:17 AM CT", or "none yet" — always present, in every mode. */
+  lastAnalysisText: string;
+  autoOffHours:     boolean;
+  /** True when turning the off-hours switch on would actually do something. */
+  canAutoOffHours:  boolean;
+  manualAllowed:    boolean;
+}
+
 export interface PatternMarker {
   bar_offset: number;
   label:      string;   // max 12 chars (Pine indicator constraint)
@@ -687,6 +700,13 @@ export interface AppSettings {
   liveFeedPollSeconds:      number;
   /** TVCM-58: how many bars after a pattern count as "what happened next". */
   patternOutcomeBars:       number;
+  /**
+   * TVCM-61: analyse every bar OUTSIDE 07:30–16:30 too, for the overnight session.
+   * Default off, and it switches itself off again — see `autoOffHoursSetAt`.
+   */
+  autoOffHours:             boolean;
+  /** When the switch was last turned on, so "off at the next 7:30" can be worked out. */
+  autoOffHoursSetAt:        number | null;
   /** Paper mode: read the paper account instead of AMP Live. Never mixed with live. */
   paperMode:                boolean;
   /**
