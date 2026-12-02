@@ -235,10 +235,12 @@ test('the draw expression AWAITS createMultipointShape, so ok means a real id', 
 
 test('the card box and the session marks are told apart by their tag', () => {
   assert.strictEqual(ch.CARD_PREFIX,    'TVCM · card · ');
-  assert.strictEqual(ch.SESSION_PREFIX, 'TVCM · session · ');
+  // Short on purpose: this one is DRAWN sixty times over. See the module header.
+  assert.strictEqual(ch.SESSION_PREFIX, 'TVCM·');
+  assert.ok(ch.SESSION_PREFIX.length < 6, 'a tag drawn 60 times must stay short');
 
   const card    = { text: 'TVCM · card · Three White Soldiers' };
-  const session = { text: 'TVCM · session · 3WS +4.25' };
+  const session = { text: 'TVCM·3WS +4.25' };
   assert.strictEqual(ch.isCardShape(card), true);
   assert.strictEqual(ch.isCardShape(session), false, 'Clear on a card must not touch session marks');
   assert.strictEqual(ch.isSessionShape(session), true);
@@ -250,7 +252,7 @@ test('the card box and the session marks are told apart by their tag', () => {
 
 test("Jim's drawings are outside both families, whatever they say", () => {
   for (const bad of [JIMS_ARROW, JIMS_FIB, null, {}, { text: 'TVCM' },
-                     { text: 'my TVCM · card · note' }, { text: ' TVCM · session · x' }]) {
+                     { text: 'my TVCM · card · note' }, { text: ' TVCM·x' }]) {
     assert.strictEqual(ch.isCardShape(bad), false, JSON.stringify(bad));
     assert.strictEqual(ch.isSessionShape(bad), false, JSON.stringify(bad));
   }
@@ -268,7 +270,7 @@ test('the card expressions only ever sweep card shapes', () => {
   const expr = ch.highlightExpression({ bars: BARS, label: 'x', barSeconds: 60 });
   for (const e of [expr, ch.clearExpression()]) {
     assert.ok(!/removeAllShapes/.test(e));
-    assert.match(e, /SESSION_PREFIX|session · /, 'it must know what to leave alone');
+    assert.match(e, /SESSION_PREFIX/, 'it must know what to leave alone');
   }
   assert.match(expr, /TVCM · card · x/, 'the new box carries the card tag');
 });

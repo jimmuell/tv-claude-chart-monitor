@@ -58,6 +58,10 @@ export const IPC = {
   /** TVCM-57: box a pattern's own candles on Jim's chart, and take the box away again. */
   CHART_MARK_SHOW:           'chartMark:show',
   CHART_MARK_CLEAR:          'chartMark:clear',
+  /** TVCM-58: every pattern of today's session, and the marks for them. */
+  SESSION_PATTERNS_SCAN:     'sessionPatterns:scan',
+  SESSION_MARKS_SHOW:        'sessionMarks:show',
+  SESSION_MARKS_HIDE:        'sessionMarks:hide',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -156,6 +160,83 @@ export interface ChartMarkResult {
   removed?: string[];
   error?:   string;
   message?: string;
+}
+
+/** What price did after a pattern, over the next N bars. Null fields mean "not yet". */
+export interface PatternOutcome {
+  pending:    boolean;
+  barsSoFar:  number;
+  barsWanted: number;
+  maxFor:     number | null;
+  maxAgainst: number | null;
+  netAfter:   number | null;
+  wentItsWay: boolean | null;
+}
+
+/** One pattern TVCM's own rules found in the session. */
+export interface SessionPatternHit {
+  tag:       string;
+  title:     string;
+  short:     string;
+  signal:    'bullish' | 'bearish' | 'neutral';
+  candles:   number;
+  startTime: number;
+  endTime:   number;
+  high:      number;
+  low:       number;
+  outcome:   PatternOutcome;
+}
+
+/** Per pattern across the session: how often, how often it was right, by how much. */
+export interface SessionPatternSummary {
+  tag:        string;
+  title:      string;
+  short:      string;
+  signal:     'bullish' | 'bearish' | 'neutral';
+  count:      number;
+  settled:    number;
+  wentItsWay: number;
+  avgMove:    number | null;
+  rate:       number | null;
+  line:       string;
+}
+
+/** The whole scan, plus an honest note of how much of the session it could see. */
+export interface SessionPatternScan {
+  ok:            boolean;
+  error?:        string;
+  sessionDate:   string | null;
+  outcomeBars:   number;
+  barsScanned:   number;
+  barsInSession: number;
+  coveredFrom:   number | null;
+  coveredTo:     number | null;
+  /** True when the bars TradingView holds do not reach back to the session open. */
+  partial:       boolean;
+  timeframe:     string | null;
+  hits:          SessionPatternHit[];
+  summary:       SessionPatternSummary[];
+}
+
+/** Which of the session's patterns to put on the chart. */
+export interface SessionMarksRequest {
+  tags?:    string[];
+  signals?: Array<'bullish' | 'bearish' | 'neutral'>;
+  cap?:     number;
+}
+
+/** What was actually drawn. */
+export interface SessionMarksResult {
+  ok:      boolean;
+  error?:  string;
+  shown:   number;
+  total:   number;
+  capped:  boolean;
+  note:    string | null;
+  created: number;
+  removed: number;
+  kept:    number;
+  scan?:   SessionPatternScan;
 }
 
 export interface PatternMarker {
@@ -594,6 +675,8 @@ export interface AppSettings {
   liveFeedEnabled:          boolean;
   /** Seconds between live-feed reads; default 5. */
   liveFeedPollSeconds:      number;
+  /** TVCM-58: how many bars after a pattern count as "what happened next". */
+  patternOutcomeBars:       number;
   /** Paper mode: read the paper account instead of AMP Live. Never mixed with live. */
   paperMode:                boolean;
   /**

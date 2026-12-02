@@ -4,7 +4,7 @@ import ErrorBoundary from './ErrorBoundary';
 import type { AnalysisResult, CommentaryResult, SetupVerdict, KeyLevel, LevelAnnotation, HighestProbabilityTrade, PnlSnapshot, CandlestickPattern, AlertCreatePayload, AlertCreateResult, AutoTradeStatus } from '../shared/types';
 import { parsePrice } from '../shared/utils';
 // TVCM-55. Both are ES modules: the renderer may not load CommonJS (TVCM-46).
-import { PatternDetail, PatternLibraryView, PatternWhere } from './PatternView';
+import { PatternDetail, PatternLibraryView, PatternWhere, SessionPatternsPanel } from './PatternView';
 import { nextMarkState } from '../shared/chart-mark.mjs';
 import SettingsPanel from './SettingsPanel';
 
@@ -439,6 +439,12 @@ const CommentaryCard: React.FC<{
           </div>
         </div>
       )}
+
+      {/* Section A1.6 — Today's patterns, from TVCM's own rules (TVCM-58). No AI call. */}
+      <div className="commentary-section">
+        <div className="section-label">Today&apos;s patterns</div>
+        <SessionPatternsPanel timeframe={timeframe ?? null} />
+      </div>
 
       {/* Section B2 — Best Setup (HPT) — moved before levels */}
       {highest_probability_trade && (

@@ -23,7 +23,8 @@ import { analysisErrorPayload } from './status-payload';
 import { runStartupStep, startupFailureText, type StartupFailure } from './startup-guard';
 import { RecommendationStore } from './recommendation-store';
 import { GradeRunner } from './grade-runner';
-import type { AnalysisResult, PatternMarker, AlertCreatePayload, AutoTradeOutcome, AutoTradeStatus, OrderImportState, ChartMarkPayload, ChartMarkResult } from '../shared/types';
+import type { AnalysisResult, PatternMarker, AlertCreatePayload, AutoTradeOutcome, AutoTradeStatus, OrderImportState, ChartMarkPayload, ChartMarkResult,
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult, SessionPatternHit } from '../shared/types';
 import { Scheduler } from './scheduler';
 import { IPC } from '../shared/types';
 import { parsePrice } from '../shared/utils';
@@ -485,6 +486,60 @@ const { detectSkippedBars } = require(path.join(app.getAppPath(), 'src/shared/pa
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+// TVCM-58: finds every pattern in the session, and builds the marks for them.
+const sessionPatterns = require(path.join(app.getAppPath(), 'src/shared/session-patterns.js')) as {
+  scanSession(bars: unknown[], opts?: unknown): {
+    sessionDate: string | null; outcomeBars: number; barsScanned: number; barsInSession: number;
+    coveredFrom: number | null; coveredTo: number | null; partial: boolean;
+    hits: unknown[]; summary: Array<Record<string, unknown>>;
+  };
+  summaryLine(row: unknown): string;
+};
+const sessionMarks = require(path.join(app.getAppPath(), 'src/shared/session-marks.js')) as {
+  DEFAULT_CAP: number;
+  selectMarks(hits: unknown[], opts?: unknown): {
+    shown: unknown[]; total: number; capped: boolean; cap: number; note: string | null;
+  };
+  sessionMarksExpression(hits: unknown[]): string;
+  clearSessionExpression(): string;
+};
+
+/** How far back to ask for bars when scanning a session. TradingView answers with what it has. */
+const SESSION_BAR_COUNT = 1500;
+
+/**
+ * Read the bars TradingView holds and run TVCM's own pattern rules over the session.
+ * Read-only and free: no AI call, no chart write, nothing clicked.
+ */
+async function scanSessionNow(): Promise<SessionPatternScan> {
+  const peek = await peekBars(SESSION_BAR_COUNT);
+  if (!peek || !Array.isArray(peek.candles) || peek.candles.length === 0) {
+    return { ok: false, error: 'TVCM-SESSION-NO-BARS', sessionDate: null, outcomeBars: 0,
+             barsScanned: 0, barsInSession: 0, coveredFrom: null, coveredTo: null,
+             partial: false, timeframe: null, hits: [], summary: [] };
+  }
+  // The newest bar is still forming, so it is not a closed bar (context.js:239).
+  const closed = peek.candles.slice(0, -1);
+  const out = sessionPatterns.scanSession(closed, { outcomeBars: outcomeBarsSetting() });
+  return {
+    ok: true,
+    sessionDate: out.sessionDate, outcomeBars: out.outcomeBars,
+    barsScanned: out.barsScanned, barsInSession: out.barsInSession,
+    coveredFrom: out.coveredFrom, coveredTo: out.coveredTo, partial: out.partial,
+    timeframe: peek.timeframe ?? null,
+    hits: out.hits as SessionPatternHit[],
+    summary: out.summary.map(row => ({
+      ...row, line: sessionPatterns.summaryLine(row),
+    })) as SessionPatternScan['summary'],
+  };
+}
+
+/** How many bars count as "what happened next". A setting, defaulting to five. */
+function outcomeBarsSetting(): number {
+  const n = Number(getSettings().patternOutcomeBars);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 5;
+}
+
 // TVCM-57: builds the page expressions that box a pattern's candles on Jim's chart.
 const chartHighlight = require(path.join(app.getAppPath(), 'src/shared/chart-highlight.js')) as {
   markRequestFor(pattern: unknown): { bars: unknown[]; label: string; barSeconds: number } | null;
@@ -1519,6 +1574,52 @@ app.on('ready', () => {
       return JSON.parse(raw) as ChartMarkResult;
     } catch (e) {
       return { ok: false, error: 'TVCM-CHART-DRAW-FAILED', message: e instanceof Error ? e.message : String(e) };
+    }
+  });
+
+  // IPC: every pattern of the current session, scored (TVCM-58). NO AI call — this is
+  // patterns.js over the bars TradingView already holds, which is what makes it free
+  // enough to run over a whole day.
+  //
+  // SESSION_BAR_COUNT is deliberately large, but TradingView only answers with what it has
+  // loaded: measured 2026-12-02, 397 one-minute bars against a ~1380-bar session. Loading
+  // more would mean scrolling Jim's chart, which TVCM may not do, so the scan reports
+  // `partial` and the panel says which window it really covered.
+  ipcMain.handle(IPC.SESSION_PATTERNS_SCAN, async (): Promise<SessionPatternScan> => scanSessionNow());
+
+  // IPC: put the session's patterns on the chart, filtered and capped.
+  ipcMain.handle(IPC.SESSION_MARKS_SHOW, async (_e, req: SessionMarksRequest): Promise<SessionMarksResult> => {
+    try {
+      const scan = await scanSessionNow();
+      if (!scan.ok) return { ok: false, error: scan.error, shown: 0, total: 0, capped: false,
+                             note: null, created: 0, removed: 0, kept: 0, scan };
+      const sel = sessionMarks.selectMarks(scan.hits, {
+        tags: req?.tags, signals: req?.signals, cap: req?.cap ?? sessionMarks.DEFAULT_CAP,
+      });
+      const raw = (await evalPage(sessionMarks.sessionMarksExpression(sel.shown))) as string;
+      const drew = JSON.parse(raw) as { ok: boolean; error?: string; created?: string[]; removed?: string[]; kept?: number };
+      return {
+        ok: !!drew.ok, error: drew.error,
+        shown: sel.shown.length, total: sel.total, capped: sel.capped, note: sel.note,
+        created: drew.created?.length ?? 0, removed: drew.removed?.length ?? 0, kept: drew.kept ?? 0,
+        scan,
+      };
+    } catch (e) {
+      return { ok: false, error: 'TVCM-SESSION-DRAW-FAILED', shown: 0, total: 0, capped: false,
+               note: e instanceof Error ? e.message : String(e), created: 0, removed: 0, kept: 0 };
+    }
+  });
+
+  // IPC: take every session mark off, and nothing else — the card's box survives.
+  ipcMain.handle(IPC.SESSION_MARKS_HIDE, async (): Promise<SessionMarksResult> => {
+    try {
+      const raw = (await evalPage(sessionMarks.clearSessionExpression())) as string;
+      const out = JSON.parse(raw) as { ok: boolean; error?: string; removed?: string[] };
+      return { ok: !!out.ok, error: out.error, shown: 0, total: 0, capped: false, note: null,
+               created: 0, removed: out.removed?.length ?? 0, kept: 0 };
+    } catch (e) {
+      return { ok: false, error: 'TVCM-SESSION-CLEAR-FAILED', shown: 0, total: 0, capped: false,
+               note: e instanceof Error ? e.message : String(e), created: 0, removed: 0, kept: 0 };
     }
   });
 

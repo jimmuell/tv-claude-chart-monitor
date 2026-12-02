@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult } from '../shared/types';
+import { IPC, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult } from '../shared/types';
 
 contextBridge.exposeInMainWorld('api', {
   requestAnalysis: () => ipcRenderer.invoke(IPC.ANALYZE_RUN),
@@ -64,6 +65,12 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke(IPC.CHART_MARK_SHOW, payload),
   clearPatternOnChart: (): Promise<ChartMarkResult> =>
     ipcRenderer.invoke(IPC.CHART_MARK_CLEAR),
+  scanSessionPatterns: (): Promise<SessionPatternScan> =>
+    ipcRenderer.invoke(IPC.SESSION_PATTERNS_SCAN),
+  showSessionMarks: (req: SessionMarksRequest): Promise<SessionMarksResult> =>
+    ipcRenderer.invoke(IPC.SESSION_MARKS_SHOW, req),
+  hideSessionMarks: (): Promise<SessionMarksResult> =>
+    ipcRenderer.invoke(IPC.SESSION_MARKS_HIDE),
   createAlert: (payload: AlertCreatePayload): Promise<AlertCreateResult> =>
     ipcRenderer.invoke(IPC.ALERT_CREATE, payload),
   removeAlert: (price: number): Promise<void> =>

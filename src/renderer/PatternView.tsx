@@ -1,5 +1,5 @@
 import React from 'react';
-import type { CandlestickPattern, OhlcBar } from '../shared/types';
+import type { CandlestickPattern, OhlcBar, SessionPatternScan, SessionMarksResult } from '../shared/types';
 import * as lib from '../shared/pattern-library.mjs';
 import { canMark } from '../shared/chart-mark.mjs';
 
@@ -220,6 +220,154 @@ export function PatternLibraryView({ counts, onClose }: {
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * "Today's patterns" — every pattern TVCM's own rules found in the session, on the chart
+ * and in a plain-English summary (TVCM-58).
+ *
+ * No AI call is made here: the scan is patterns.js over the bars TradingView already
+ * holds, which is what makes showing a whole day's worth affordable. Jim's real session
+ * produced 309 hits in 396 bars, so the filter and the cap are not decoration — without
+ * them the chart is unreadable.
+ */
+export function SessionPatternsPanel({ timeframe }: { timeframe?: string | null }) {
+  const [scan, setScan]       = React.useState<SessionPatternScan | null>(null);
+  const [shown, setShown]     = React.useState(false);
+  const [busy, setBusy]       = React.useState(false);
+  const [error, setError]     = React.useState<string | null>(null);
+  const [result, setResult]   = React.useState<SessionMarksResult | null>(null);
+  const [tags, setTags]       = React.useState<string[]>([]);
+  const [bull, setBull]       = React.useState(true);
+  const [bear, setBear]       = React.useState(true);
+
+  /** Which directions the toggles currently allow. Both off means show nothing. */
+  const signals = React.useMemo(() => {
+    const out: Array<'bullish' | 'bearish' | 'neutral'> = [];
+    if (bull) out.push('bullish');
+    if (bear) out.push('bearish');
+    return out;
+  }, [bull, bear]);
+
+  const refresh = React.useCallback(async (draw: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (draw) {
+        const res = await window.api.showSessionMarks({ tags, signals });
+        setResult(res);
+        if (res.scan) setScan(res.scan);
+        if (!res.ok) setError(res.error ?? 'Could not draw on the chart.');
+      } else {
+        const s = await window.api.scanSessionPatterns();
+        setScan(s);
+        if (!s.ok) setError(s.error ?? 'Could not read the chart.');
+      }
+    } catch {
+      setError('Could not reach TradingView.');
+    } finally {
+      setBusy(false);
+    }
+  }, [tags, signals]);
+
+  // Read the session once so the filter can show real names and counts before anything
+  // is drawn. It costs a chart read, not an AI call.
+  React.useEffect(() => { void refresh(false); /* eslint-disable-next-line */ }, []);
+
+  // While the marks are up, new bars keep closing. Redraw on a timer: the draw is a DIFF,
+  // so the marks already correct are left alone and the chart does not flash.
+  React.useEffect(() => {
+    if (!shown) return;
+    const id = window.setInterval(() => { void refresh(true); }, 45000);
+    return () => window.clearInterval(id);
+  }, [shown, refresh]);
+
+  // Changing the filter while the marks are up applies straight away.
+  React.useEffect(() => {
+    if (shown) void refresh(true);
+    /* eslint-disable-next-line */
+  }, [tags, bull, bear]);
+
+  const toggleAll = async () => {
+    if (shown) {
+      setBusy(true);
+      try { await window.api.hideSessionMarks(); setShown(false); setResult(null); }
+      catch { setError('Could not reach TradingView.'); }
+      finally { setBusy(false); }
+    } else {
+      setShown(true);
+      await refresh(true);
+    }
+  };
+
+  const toggleTag = (tag: string) => {
+    setTags(prev => prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]);
+  };
+
+  const when = (t: number | null) => t === null ? '' :
+    new Date(t * 1000).toLocaleTimeString('en-US',
+      { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' });
+
+  const summary = scan?.summary ?? [];
+
+  return (
+    <div className="session-patterns">
+      <div className="session-head">
+        <button className={`session-toggle${shown ? ' on' : ''}`} onClick={() => { void toggleAll(); }} disabled={busy}>
+          {busy ? 'Working…' : shown ? '✕ Hide all' : "▦ Show today's patterns"}
+        </button>
+        {scan?.ok && (
+          <span className="session-count">
+            {scan.hits.length} found{scan.timeframe ? ` on ${scan.timeframe}m` : ''}
+          </span>
+        )}
+      </div>
+
+      {/* Say honestly how much of the session could be seen. TradingView only holds the
+          bars it has loaded, and TVCM may not scroll Jim's chart to get more. */}
+      {scan?.ok && scan.partial && (
+        <div className="session-note">
+          From {when(scan.coveredFrom)} CT only — TradingView is holding {scan.barsInSession} bars,
+          which does not reach back to the 17:00 session open.
+        </div>
+      )}
+      {error && <div className="session-error">{error}</div>}
+      {result?.note && <div className="session-note">{result.note}</div>}
+
+      {summary.length > 0 && (
+        <>
+          <div className="session-filter">
+            <button className={`session-chip${tags.length === 0 ? ' on' : ''}`}
+                    onClick={() => setTags([])} title="Show every pattern">All</button>
+            {summary.map(row => (
+              <button key={row.tag}
+                      className={`session-chip ${row.signal}${tags.includes(row.tag) ? ' on' : ''}`}
+                      onClick={() => toggleTag(row.tag)}
+                      title={row.line}>
+                {row.short} <span className="session-chip-n">{row.count}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="session-signals">
+            <label><input type="checkbox" checked={bull} onChange={e => setBull(e.target.checked)} /> Bullish</label>
+            <label><input type="checkbox" checked={bear} onChange={e => setBear(e.target.checked)} /> Bearish</label>
+          </div>
+
+          <div className="session-summary">
+            {summary
+              .filter(row => tags.length === 0 || tags.includes(row.tag))
+              .filter(row => signals.includes(row.signal))
+              .slice(0, 8)
+              .map(row => <p key={row.tag} className={`session-line ${row.signal}`}>{row.line}</p>)}
+          </div>
+          <div className="session-foot">
+            Scored over the {scan?.outcomeBars ?? 5} bars after each pattern. "…" means too recent to score.
+          </div>
+        </>
+      )}
     </div>
   );
 }

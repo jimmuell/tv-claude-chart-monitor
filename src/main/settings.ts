@@ -43,6 +43,7 @@ const DEFAULTS: AppSettings = {
   orderImportStaleMinutes: 30,
   liveFeedEnabled:         true,
   liveFeedPollSeconds:     5,
+  patternOutcomeBars:      5,
   paperMode:               false,
   prevDayBalance:          null,
   openingBalanceOverride:  null,

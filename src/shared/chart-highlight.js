@@ -57,7 +57,20 @@ const HIGHLIGHT_PREFIX = 'TVCM · ';
  * feature silently deletes the other's work.
  */
 const CARD_PREFIX    = HIGHLIGHT_PREFIX + 'card · ';
-const SESSION_PREFIX = HIGHLIGHT_PREFIX + 'session · ';
+
+/**
+ * The session marks use a DELIBERATELY SHORT tag, because unlike the card's single box
+ * their tag is drawn on the chart sixty times over. Measured 2026-12-02: with the full
+ * "TVCM · session · " on every arrow the labels were three times longer than the
+ * information in them and overlapped into mush. A shape keeps no hidden string — an arrow
+ * exposes only text, color, arrowColor, fontsize, bold, italic, showLabel, frozen and
+ * visible — so the tag has to live in the text that is displayed, and its length is a
+ * readability cost paid once per mark.
+ *
+ * It is still an exact match at position 0 of a string Jim's own drawings never begin
+ * with: his arrow's text is "" and his fib retracement has no text key at all.
+ */
+const SESSION_PREFIX = 'TVCM·';
 
 /** The label a card's box carries: the card tag, then whatever the pattern is called. */
 function highlightLabel(patternName) {
@@ -96,7 +109,7 @@ function isTvcmShape(shape) {
   if (!shape || typeof shape !== 'object') return false;
   const text = shape.text;
   if (typeof text !== 'string') return false;
-  return text.indexOf(HIGHLIGHT_PREFIX) === 0;
+  return text.indexOf(HIGHLIGHT_PREFIX) === 0 || text.indexOf(SESSION_PREFIX) === 0;
 }
 
 /**

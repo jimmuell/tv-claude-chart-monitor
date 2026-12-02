@@ -1478,3 +1478,46 @@ body {
 .pattern-mark:disabled { opacity: 0.5; cursor: default; }
 .pattern-mark-note  { font-size: 10px; color: var(--text-secondary); flex: 1 1 140px; }
 .pattern-mark-error { font-size: 10px; color: var(--bearish); flex: 1 1 140px; }
+
+/* "Today's patterns" — the whole session's patterns, on the chart and summarised (TVCM-58). */
+.session-patterns { font-size: 11px; }
+.session-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.session-toggle {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.session-toggle:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.session-toggle.on { border-color: var(--accent); color: var(--accent); }
+.session-toggle:disabled { opacity: 0.5; cursor: default; }
+.session-count { color: var(--text-secondary); }
+.session-note  { margin-top: 6px; color: var(--text-secondary); font-size: 10px; line-height: 1.4; }
+.session-error { margin-top: 6px; color: var(--bearish); font-size: 10px; }
+
+.session-filter { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.session-chip {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  border-radius: 10px;
+  padding: 2px 8px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.session-chip.bullish { border-color: rgba(38, 166, 154, 0.4); }
+.session-chip.bearish { border-color: rgba(239, 83, 80, 0.4); }
+.session-chip.on { background: var(--surface); color: var(--text-primary); border-color: var(--accent); }
+.session-chip-n { opacity: 0.6; margin-left: 2px; }
+
+.session-signals { display: flex; gap: 12px; margin-top: 8px; color: var(--text-secondary); }
+.session-signals label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+
+.session-summary { margin-top: 8px; }
+.session-line { margin: 0 0 4px; line-height: 1.45; color: var(--text-primary); }
+.session-line.bullish { border-left: 2px solid var(--accent);  padding-left: 6px; }
+.session-line.bearish { border-left: 2px solid var(--bearish); padding-left: 6px; }
+.session-foot { margin-top: 6px; color: var(--text-secondary); font-size: 10px; }

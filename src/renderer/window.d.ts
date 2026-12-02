@@ -1,4 +1,5 @@
-import type { AnalysisResult, AnalysisStatus, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult } from '../shared/types';
+import type { AnalysisResult, AnalysisStatus, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult } from '../shared/types';
 
 declare global {
   interface Window {
@@ -27,6 +28,9 @@ declare global {
       writePatternMarkers(markers: import('../shared/types').PatternMarker[]): Promise<void>;
       markPatternOnChart(payload: ChartMarkPayload): Promise<ChartMarkResult>;
       clearPatternOnChart(): Promise<ChartMarkResult>;
+      scanSessionPatterns(): Promise<SessionPatternScan>;
+      showSessionMarks(req: SessionMarksRequest): Promise<SessionMarksResult>;
+      hideSessionMarks(): Promise<SessionMarksResult>;
       createAlert(payload: AlertCreatePayload): Promise<AlertCreateResult>;
       removeAlert(price: number): Promise<void>;
       testAutoTrade(direction: 'long' | 'short', stop: number, target: number, entry: number): Promise<AutoTradeAttempt>;
