@@ -6,6 +6,7 @@ import { parsePrice } from '../shared/utils';
 // TVCM-55. Both are ES modules: the renderer may not load CommonJS (TVCM-46).
 import { PatternDetail, PatternLibraryView, PatternWhere, SessionPatternsPanel } from './PatternView';
 import { nextMarkState } from '../shared/chart-mark.mjs';
+import { formatPrice as safePrice, formatRR as safeRR, formatLevelPrice } from '../shared/card-format.mjs';
 import SettingsPanel from './SettingsPanel';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
@@ -206,7 +207,7 @@ function formatAnalysis(result: AnalysisResult): string {
   if (key_levels_to_watch && key_levels_to_watch.length > 0) {
     lines.push('## Key Levels');
     for (const lvl of key_levels_to_watch) {
-      lines.push(`- **${lvl.price.toFixed(2)}** ${lvl.label} — ${lvl.action}`);
+      lines.push(`- **${formatLevelPrice(lvl.price)}** ${lvl.label} — ${lvl.action}`);
     }
     lines.push('');
   }
@@ -231,10 +232,12 @@ function formatAnalysis(result: AnalysisResult): string {
   if (trade_plan && trade_plan.direction !== 'none') {
     const tp = trade_plan;
     lines.push(`## Trade Plan (${tp.direction.toUpperCase()})`);
-    const entry  = tp.entry  != null ? tp.entry.toFixed(2)  : '—';
-    const stop   = tp.stop   != null ? tp.stop.toFixed(2)   : '—';
-    const target = tp.target != null ? tp.target.toFixed(2) : '—';
-    const rr     = tp.rr     != null ? `${tp.rr.toFixed(1)}R` : '—';
+    // The same unguarded .toFixed that froze the card lived here too: pressing Copy on
+    // the 13:07:24 card would have thrown in the clipboard builder (TVCM-60).
+    const entry  = safePrice(tp.entry  ?? tp.entry_text);
+    const stop   = safePrice(tp.stop   ?? tp.stop_text);
+    const target = safePrice(tp.target ?? tp.target_text);
+    const rr     = safeRR(tp.rr ?? tp.rr_text);
     lines.push(`Entry: ${entry} | Stop: ${stop} | Target: ${target} | R:R: ${rr} | ${tp.confidence.toUpperCase()}`);
     if (tp.rationale) lines.push(tp.rationale);
     lines.push('');
@@ -362,8 +365,11 @@ const CommentaryCard: React.FC<{
   const showTradePlan = trade_plan !== null && trade_plan !== undefined && trade_plan.direction !== 'none';
   const tradeBorderColor = trade_plan?.direction === 'long' ? 'var(--accent)' : 'var(--bearish)';
 
-  const formatPrice = (n: number | null) => n != null ? n.toFixed(2) : '—';
-  const formatRR   = (n: number | null) => n != null ? `${n.toFixed(1)}R` : '—';
+  // TVCM-60: these used to null-check only, so a trade plan written in prose threw on
+  // .toFixed and froze the whole card. They now type-check and, when the model wrote
+  // words instead of a number, show the words.
+  const formatPrice = (n: unknown) => safePrice(n, { maxLength: 28 });
+  const formatRR    = (n: unknown) => safeRR(n, { maxLength: 28 });
 
   const objectiveBullets = splitBullets(objective);
   const hasLevels = key_levels_to_watch && key_levels_to_watch.length > 0;
@@ -569,7 +575,7 @@ const CommentaryCard: React.FC<{
                   >
                     {isDrawn ? <EyeOnIcon /> : <EyeOffIcon />}
                   </button>
-                  <span className="level-price" style={{ color: primary }}>{lvl.price.toFixed(2)}</span>
+                  <span className="level-price" style={{ color: primary }}>{formatLevelPrice(lvl.price)}</span>
                   <span
                     className="level-label"
                     style={{
@@ -610,19 +616,19 @@ const CommentaryCard: React.FC<{
             <div className="price-row">
               <div className="price-item">
                 <span className="price-item-label">Entry</span>
-                <span className="price-item-value">{formatPrice(trade_plan.entry)}</span>
+                <span className="price-item-value">{formatPrice(trade_plan.entry ?? trade_plan.entry_text)}</span>
               </div>
               <div className="price-item">
                 <span className="price-item-label">Stop</span>
-                <span className="price-item-value">{formatPrice(trade_plan.stop)}</span>
+                <span className="price-item-value">{formatPrice(trade_plan.stop ?? trade_plan.stop_text)}</span>
               </div>
               <div className="price-item">
                 <span className="price-item-label">Target</span>
-                <span className="price-item-value">{formatPrice(trade_plan.target)}</span>
+                <span className="price-item-value">{formatPrice(trade_plan.target ?? trade_plan.target_text)}</span>
               </div>
               <div className="price-item">
                 <span className="price-item-label">R:R</span>
-                <span className="price-item-value">{formatRR(trade_plan.rr)}</span>
+                <span className="price-item-value">{formatRR(trade_plan.rr ?? trade_plan.rr_text)}</span>
               </div>
             </div>
             <div style={{ marginBottom: 6 }}>

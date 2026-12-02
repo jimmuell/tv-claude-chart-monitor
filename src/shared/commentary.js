@@ -11,6 +11,7 @@
 // journal can store typed fields.
 
 const { createProvider } = require("./llm-providers");
+const { coerceNumericField } = require('./numeric-field.js');
 
 const SYSTEM_PROMPT = `You are an experienced futures price-action trader and coach reviewing a freshly-closed candle on a futures chart in real time. Your job is to give the trader a short, decisive, nuanced read on what just happened and what to do about it.
 
@@ -129,6 +130,9 @@ function toText(v) {
 }
 
 /** Coerce a parsed card to its declared field types. Mutates and returns it. */
+/** The trade-plan fields that are formatted as numbers and must therefore BE numbers. */
+const TRADE_PLAN_NUMERICS = ['entry', 'stop', 'target', 'rr'];
+
 function normalizeCard(card) {
   if (!card || typeof card !== 'object') return card;
 
@@ -157,6 +161,25 @@ function normalizeCard(card) {
     card.key_levels_to_watch = card.key_levels_to_watch.filter(
       (lvl) => lvl && typeof lvl === 'object' && Number.isFinite(Number(lvl.price))
     ).map((lvl) => ({ ...lvl, price: Number(lvl.price), label: String(lvl.label ?? '') }));
+  }
+
+  // The trade plan is rendered exactly the same way, and goes further than the panel —
+  // it feeds the chart bracket and the recommendations table, both of which want numbers.
+  // It was never given the guard above, and on 2026-12-02 the model answered with
+  // sentences: the panel's card threw on .toFixed and stayed broken for fifteen minutes
+  // (TVCM-59), the REAL columns in trades.db took the prose as TEXT, and the gate at
+  // index.ts:366 — which only checks for null — would have handed it to writeTradePlan().
+  //
+  // So each numeric becomes a real number or null, which is what its type has always
+  // claimed, and the model's own words are kept beside it as `<field>_text` so the panel
+  // can still show what it said. A range such as "7425.75-7426.5" stays text: reducing it
+  // to one end would invent a precise level nobody gave.
+  if (card.trade_plan && typeof card.trade_plan === 'object') {
+    for (const field of TRADE_PLAN_NUMERICS) {
+      const { number, text } = coerceNumericField(card.trade_plan[field]);
+      card.trade_plan[field] = number;
+      if (text !== null) card.trade_plan[`${field}_text`] = text;
+    }
   }
 
   return card;

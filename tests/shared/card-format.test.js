@@ -175,3 +175,54 @@ test('the main process and the renderer agree on every case, always', () => {
     assert.deepStrictEqual(b, a, `disagreement on ${JSON.stringify(input)}`);
   }
 });
+
+// ── The wiring. These read the source, because the panel has no render harness ──
+//
+// Honest about what this is: the tests above prove the RULE, these prove it is actually
+// plugged in. A real DOM render test would be better and the repo has no harness for one
+// (there is no tests/renderer); that gap is written up in the TVCM-60 report.
+
+const fs = require('fs');
+
+const read = (rel) => fs.readFileSync(path.join(__dirname, '../../', rel), 'utf8');
+
+test('no model-supplied number is formatted with a bare .toFixed any more', () => {
+  const app = read('src/renderer/App.tsx');
+  // Strip comments so the explanations of the old bug do not count as the bug.
+  const code = app.split('\n').filter(l => !l.trim().startsWith('//')).join('\n');
+  for (const bad of ['tp.entry.toFixed', 'tp.stop.toFixed', 'tp.target.toFixed', 'tp.rr.toFixed',
+                     'lvl.price.toFixed', 'trade_plan.entry.toFixed']) {
+    assert.ok(!code.includes(bad), `${bad} is the TVCM-59 crash — it must not come back`);
+  }
+  assert.ok(!/\bn\s*!=\s*null\s*\?\s*n\.toFixed/.test(code),
+    'the null-only check that threw must not come back');
+});
+
+test('the analysis card and every section inside it reset on a new analysis', () => {
+  const app = read('src/renderer/App.tsx');
+  assert.match(app, /section="analysis card" resetKeys=\{\[result\.closedBarTime\]\}/,
+    'the card boundary must reset on the analysis id');
+  for (const section of ['patterns', 'best setup', 'levels', 'trade plan']) {
+    assert.ok(app.includes(`section="${section}" resetKeys={[resetKey]}`),
+      `the ${section} section needs its own resetting boundary`);
+  }
+  // Every boundary inside the card is paired.
+  const opens  = (app.match(/<ErrorBoundary /g) || []).length;
+  const closes = (app.match(/<\/ErrorBoundary>/g) || []).length;
+  assert.strictEqual(opens, closes, 'every ErrorBoundary must be closed');
+});
+
+test('the boundary clears itself in componentDidUpdate, not only on a button', () => {
+  const eb = read('src/renderer/ErrorBoundary.tsx');
+  assert.match(eb, /componentDidUpdate/, 'without this a tripped section never heals');
+  assert.match(eb, /resetKeysChanged/);
+  assert.match(eb, /TVCM-UI-CARD-ERROR/, 'the banner must carry a code Jim can quote');
+});
+
+test('the main process sanitises the trade plan before anyone can format it', () => {
+  const c = read('src/shared/commentary.js');
+  assert.match(c, /coerceNumericField/);
+  assert.match(c, /TRADE_PLAN_NUMERICS/);
+  // key_levels was always guarded; trade_plan is the one that was missed.
+  assert.ok(c.includes("'entry', 'stop', 'target', 'rr'"), 'all four numerics must be covered');
+});

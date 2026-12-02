@@ -78,10 +78,20 @@ export type SetupVerdict =
 
 export interface TradePlan {
   direction:  'long' | 'short' | 'none';
-  entry:      number | null;
-  stop:       number | null;
-  target:     number | null;
-  rr:         number | null;
+  /**
+   * Numbers, or null. `commentary.js` coerces them, because these feed the chart bracket
+   * and the recommendations table as well as the panel — and on 2026-12-02 the model sent
+   * sentences (TVCM-59). When it does, the words are kept in the matching `*_text` field
+   * so the panel can still show what it said.
+   */
+  entry:        number | null;
+  stop:         number | null;
+  target:       number | null;
+  rr:           number | null;
+  entry_text?:  string;
+  stop_text?:   string;
+  target_text?: string;
+  rr_text?:     string;
   confidence: 'low' | 'medium' | 'high';
   rationale:  string | null;
 }

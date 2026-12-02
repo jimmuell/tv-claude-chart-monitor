@@ -121,3 +121,95 @@ test('a string price is coerced rather than dropped', () => {
 test('a null key_levels_to_watch stays null — the renderer guards that case', () => {
   assert.strictEqual(normalizeCard({ key_levels_to_watch: null }).key_levels_to_watch, null);
 });
+
+// ── TVCM-60: a trade plan written in prose must not reach anything numeric ──
+//
+// 2026-12-02 13:07:24, verbatim from trades.db row 15815. The model answered a valid_long
+// card with its entry, stop and target written as sentences. `key_levels_to_watch[].price`
+// was already sanitised here — with a comment naming the exact hazard — but `trade_plan`
+// never was, although it is rendered the same way and goes further than the panel:
+//
+//   * App.tsx formatPrice -> .toFixed()       threw, and froze the card for 15 minutes
+//   * index.ts:366        -> writeTradePlan() would have put prose on Jim's chart bracket
+//   * recommendation-store -> entry/stop REAL  stored it as TEXT; row 15815 really is
+//                                              typeof(entry)='text' in a REAL column
+//
+// So the fix is not "stop the panel throwing", it is "make the field match its type".
+
+const PROSE = {
+  entry:  "7425.75-7426.5 (pullback re-entry after current bar's advance)",
+  stop:   '7423.75 (1 tick below MA; tight stop for 1-min scalp)',
+  target: '7430.5 (first target, +4-5 ticks), then 7433 (second target, +6-7 ticks)',
+  rr:     2.5,
+};
+
+test('a prose trade plan comes out as nulls, with the words kept for display', () => {
+  const card = normalizeCard({
+    setup_verdict: 'valid_long',
+    trade_plan: { direction: 'long', confidence: 'medium', rationale: 'x', ...PROSE },
+  });
+  const tp = card.trade_plan;
+  assert.strictEqual(tp.entry,  null, 'entry must not stay a string');
+  assert.strictEqual(tp.stop,   null);
+  assert.strictEqual(tp.target, null);
+  assert.strictEqual(tp.rr,     2.5, 'rr was a real number and must survive');
+  // The words are the only useful thing in the field — a human can act on them.
+  assert.strictEqual(tp.entry_text,  PROSE.entry);
+  assert.strictEqual(tp.stop_text,   PROSE.stop);
+  assert.strictEqual(tp.target_text, PROSE.target);
+});
+
+test('the gate that feeds the chart bracket now refuses that card', () => {
+  // index.ts:366 and App.tsx:858 both test `tp.entry != null && tp.stop != null && ...`.
+  // With prose left in place that gate PASSED and handed sentences to writeTradePlan().
+  const card = normalizeCard({
+    setup_verdict: 'valid_long',
+    trade_plan: { direction: 'long', confidence: 'medium', rationale: 'x', ...PROSE },
+  });
+  const tp = card.trade_plan;
+  assert.strictEqual(tp.entry != null && tp.stop != null && tp.target != null, false,
+    'a plan with no numbers must not be drawable');
+});
+
+test('a numeric string is converted, so a good plan is not thrown away', () => {
+  const card = normalizeCard({
+    setup_verdict: 'valid_short',
+    trade_plan: { direction: 'short', entry: '7425.75', stop: '7,430.00', target: 7419, rr: '2.0' },
+  });
+  const tp = card.trade_plan;
+  assert.strictEqual(tp.entry, 7425.75);
+  assert.strictEqual(tp.stop, 7430);
+  assert.strictEqual(tp.target, 7419);
+  assert.strictEqual(tp.rr, 2);
+  assert.strictEqual(tp.entry_text, undefined, 'nothing to keep when it was a number');
+});
+
+test('a healthy numeric plan passes through untouched', () => {
+  // Row 15820, the analysis five minutes after the bad one.
+  const plan = { direction: 'long', entry: 7428, stop: 7424.25, target: 7433.5, rr: 1.65,
+                 confidence: 'medium', rationale: 'x' };
+  const card = normalizeCard({ setup_verdict: 'valid_long', trade_plan: { ...plan } });
+  for (const k of ['entry', 'stop', 'target', 'rr']) {
+    assert.strictEqual(card.trade_plan[k], plan[k], k);
+  }
+});
+
+test('a range is never reduced to one of its ends', () => {
+  // The dangerous silent failure: "7425.75-7426.5" becoming 7425.75 and being drawn as a
+  // precise bracket the model never gave, then traded against.
+  const card = normalizeCard({
+    setup_verdict: 'valid_long',
+    trade_plan: { direction: 'long', entry: '7425.75-7426.5', stop: 7423.75, target: 7430.5, rr: 2 },
+  });
+  assert.strictEqual(card.trade_plan.entry, null);
+  assert.strictEqual(card.trade_plan.entry_text, '7425.75-7426.5');
+});
+
+test('no trade plan at all is still no trade plan', () => {
+  for (const tp of [null, undefined]) {
+    const card = normalizeCard({ setup_verdict: 'wait', trade_plan: tp });
+    assert.ok(card.trade_plan === null || card.trade_plan === undefined);
+  }
+  // And a trade_plan that is not an object must not throw.
+  assert.doesNotThrow(() => normalizeCard({ setup_verdict: 'wait', trade_plan: 'none' }));
+});
