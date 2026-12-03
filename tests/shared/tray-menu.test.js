@@ -139,3 +139,53 @@ test('the mode line never swallows an ampersand', () => {
   const items = trayMenuTemplate({ modeLine: 'MARKET CLOSED · weekend & holiday' });
   assert.strictEqual(escapeMenuLabel(items[0].label), 'MARKET CLOSED · weekend && holiday');
 });
+
+// ── TVCM-62: every item in the menu actually does something ─────────────
+//
+// The menu had never been audited. Items have been added by seven different prompts
+// since 11-14 (the P&L window, paper mode, troubleshooting, the mode line, the off-hours
+// switch), and an item whose id has no handler renders perfectly and does nothing when
+// clicked — which is exactly the complaint that started TVCM-62.
+
+const fs = require('fs');
+
+/** Ids of items that actually get clicked — a submenu parent only opens its submenu. */
+function clickableIds(items) {
+  const out = [];
+  for (const item of items) {
+    if (item.submenu) { out.push(...clickableIds(item.submenu)); continue; }
+    if (item.id) out.push(item.id);
+  }
+  return out;
+}
+
+test('every clickable menu id has a handler wired in index.ts', () => {
+  const index = fs.readFileSync(path.join(__dirname, '../../src/main/index.ts'), 'utf8');
+  const actions = index.slice(index.indexOf('function trayMenuActions'));
+  const body = actions.slice(0, actions.indexOf('\n}'));
+
+  // Both shapes of the menu: with the off-hours switch offered and without it.
+  for (const state of [{ canAutoOffHours: true }, { canAutoOffHours: false }]) {
+    const ids = clickableIds(trayMenuTemplate(state));
+    assert.ok(ids.length >= 8, `expected a full menu, got ${ids.length}`);
+    for (const id of ids) {
+      assert.match(body, new RegExp(`\\b${id}\\s*:`), `"${id}" is in the menu with no handler`);
+    }
+  }
+});
+
+test('a submenu parent is allowed to do nothing, because it opens the submenu', () => {
+  const ids = menuItemIds(trayMenuTemplate({}));
+  assert.ok(ids.includes('troubleshooting'));
+  assert.ok(ids.includes('openLogFolder') && ids.includes('resetRecorder'),
+    'its children are the things that act');
+});
+
+test('Refresh Now goes through the manual path, not the scheduler', () => {
+  // The TVCM-62 bug exactly: scheduler.triggerNow() asks the AUTOMATIC gate, so the item
+  // did nothing off-hours while the panel's identically-named button worked.
+  const index = fs.readFileSync(path.join(__dirname, '../../src/main/index.ts'), 'utf8');
+  assert.ok(!/refreshNow:\s*\(\)\s*=>\s*scheduler\?\.triggerNow\(\)/.test(index),
+    'Refresh Now must never be wired straight to the scheduler again');
+  assert.match(index, /refreshNow:\s*\(\)\s*=>\s*\{\s*void manualAnalysis\.run\(\)/);
+});
