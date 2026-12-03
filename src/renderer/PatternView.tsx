@@ -242,6 +242,15 @@ export function SessionPatternsPanel({ timeframe }: { timeframe?: string | null 
   const [tags, setTags]       = React.useState<string[]>([]);
   const [bull, setBull]       = React.useState(true);
   const [bear, setBear]       = React.useState(true);
+  /** TVCM-63: spell the names out on the chart instead of abbreviating them. */
+  const [fullNames, setFullNames] = React.useState(false);
+
+  // Read the stored preference once, so the checkbox matches what the chart will do.
+  React.useEffect(() => {
+    void window.api.getSettings()
+      .then(s => setFullNames(s.patternFullNames === true))
+      .catch(() => { /* the default is off */ });
+  }, []);
 
   /** Which directions the toggles currently allow. Both off means show nothing. */
   const signals = React.useMemo(() => {
@@ -290,6 +299,13 @@ export function SessionPatternsPanel({ timeframe }: { timeframe?: string | null 
     /* eslint-disable-next-line */
   }, [tags, bull, bear]);
 
+  /** Switch between "SPIN" and "Bearish Pin Bar" on the chart, and redraw if marks are up. */
+  const toggleFullNames = async (on: boolean) => {
+    setFullNames(on);
+    try { await window.api.updateSettings({ patternFullNames: on }); } catch { /* keep the UI */ }
+    if (shown) void refresh(true);
+  };
+
   const toggleAll = async () => {
     if (shown) {
       setBusy(true);
@@ -311,6 +327,10 @@ export function SessionPatternsPanel({ timeframe }: { timeframe?: string | null 
       { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' });
 
   const summary = scan?.summary ?? [];
+  /** The abbreviations currently on the chart, so the legend explains those and no more. */
+  const legend = summary
+    .filter(row => tags.length === 0 || tags.includes(row.tag))
+    .filter(row => signals.includes(row.signal));
 
   return (
     <div className="session-patterns">
@@ -363,6 +383,25 @@ export function SessionPatternsPanel({ timeframe }: { timeframe?: string | null 
               .slice(0, 8)
               .map(row => <p key={row.tag} className={`session-line ${row.signal}`}>{row.line}</p>)}
           </div>
+          {/* TVCM-63: the chart can only fit abbreviations, so say what they mean. Built
+              from the patterns actually found today, not a list of all 18. */}
+          {!fullNames && legend.length > 0 && (
+            <div className="session-legend">
+              <span className="session-legend-head">On the chart:</span>
+              {legend.map(row => (
+                <span key={row.tag} className={`session-legend-item ${row.signal}`}>
+                  <b>{row.short}</b> = {row.title}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <label className="session-fullnames" title="Longer labels, fewer of them legible at once">
+            <input type="checkbox" checked={fullNames}
+                   onChange={(e) => { void toggleFullNames(e.target.checked); }} />
+            Full names on chart
+          </label>
+
           <div className="session-foot">
             Scored over the {scan?.outcomeBars ?? 5} bars after each pattern. "…" means too recent to score.
           </div>

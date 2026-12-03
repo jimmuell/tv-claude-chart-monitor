@@ -711,6 +711,8 @@ export interface AppSettings {
   autoOffHours:             boolean;
   /** When the switch was last turned on, so "off at the next 7:30" can be worked out. */
   autoOffHoursSetAt:        number | null;
+  /** TVCM-63: spell pattern names out on the chart instead of abbreviating them. */
+  patternFullNames:         boolean;
   /** Paper mode: read the paper account instead of AMP Live. Never mixed with live. */
   paperMode:                boolean;
   /**

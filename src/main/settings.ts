@@ -46,6 +46,7 @@ const DEFAULTS: AppSettings = {
   patternOutcomeBars:      5,
   autoOffHours:            false,
   autoOffHoursSetAt:       null,
+  patternFullNames:        false,
   paperMode:               false,
   prevDayBalance:          null,
   openingBalanceOverride:  null,
