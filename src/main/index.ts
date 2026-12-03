@@ -18,6 +18,7 @@ import { currentSessionDate } from './session-clock-bridge';
 import { sharedModule } from './shared-require';
 import type { FeeConfig } from './fee-calculator';
 import { loadSettings, saveSettings, getSettings } from './settings';
+import { createManualAnalysis } from './manual-analysis';
 import { TradeStore } from './trade-store';
 import { analysisErrorPayload } from './status-payload';
 import { runStartupStep, startupFailureText, type StartupFailure } from './startup-guard';
@@ -174,7 +175,7 @@ interface TrayMenuItem {
 function trayMenuActions(): Record<string, (checked: boolean) => void> {
   return {
     togglePanel:   () => toggleWindow(),
-    refreshNow:    () => scheduler?.triggerNow(),
+    refreshNow:    () => { void manualAnalysis.run(); },
     alwaysOnTop:   (checked) => {
       mainWindow?.setAlwaysOnTop(checked, 'floating');
       if (mainWindow) saveState(mainWindow);
@@ -336,6 +337,45 @@ function toggleWindow(): void {
   }
   rebuildMenu();
 }
+
+/**
+ * Bring the panel up to show the result of a manual Refresh.
+ *
+ * Deliberately NOT toggleWindow(): that always starts the automatic scheduler, and a
+ * manual refresh off-hours must leave TVCM manual (TVCM-62). The scheduler is started
+ * only when the automatic gate would allow a run anyway, which preserves the in-window
+ * behaviour of opening the panel.
+ */
+function showPanelForManualRun(): void {
+  if (!mainWindow) return;
+  if (!mainWindow.isVisible() || mainWindow.isMinimized()) {
+    if (firstShow) { positionNearTray(mainWindow); firstShow = false; }
+    mainWindow.showInactive();
+    for (const f of pendingStartupFailures) {
+      mainWindow.webContents.send(IPC.ANALYZE_STATUS, 'error', startupFailureText(f));
+    }
+  }
+  if (aiGate.aiAutoAllowed(getSettings(), Date.now())) startSchedulerOnce();
+  rebuildMenu();
+}
+
+/** One analysis, now, for both the tray item and the panel's Refresh button. */
+const manualAnalysis = createManualAnalysis({
+  manualAllowed: () => aiGate.aiManualAllowed(getSettings()),
+  offReason:     () => aiGate.AI_OFF_REASON,
+  runAnalysis:   () => runAnalysis(),
+  onStatus:      (status, message) =>
+    mainWindow?.webContents.send(IPC.ANALYZE_STATUS, status, message),
+  onResult:      (result) => {
+    lastResult = result;
+    recordAndGrade(result);
+    rebuildMenu();
+    mainWindow?.webContents.send(IPC.ANALYSIS_PUSH, result);
+    evaluateAutoTrade(result);
+    if (getSettings().autoDraw) autoDrawResult(result);
+  },
+  showPanel:     () => showPanelForManualRun(),
+});
 
 /**
  * Open the panel at launch without a tray click, so an unattended run can be
@@ -1500,24 +1540,11 @@ app.on('ready', () => {
     setStatusCallback((status) => {
       mainWindow?.webContents.send(IPC.ANALYZE_STATUS, status);
     });
-    try {
-      // Manual is always allowed while AI is on — Jim pressing Refresh IS the decision
-      // to spend, inside the window or outside it. Only the kill switch refuses here.
-      if (!aiGate.aiManualAllowed(getSettings())) {
-        mainWindow?.webContents.send(IPC.ANALYZE_STATUS, 'error', aiGate.AI_OFF_REASON);
-        throw new Error(`${aiGate.AI_OFF_CODE}: ${aiGate.AI_OFF_REASON}`);
-      }
-      const result = await runAnalysis();
-      lastResult = result;
-      recordAndGrade(result);
-      mainWindow?.webContents.send(IPC.ANALYZE_STATUS, 'complete');
-      evaluateAutoTrade(result);
-      if (getSettings().autoDraw) autoDrawResult(result);
-      return result;
-    } catch (err) {
-      mainWindow?.webContents.send(IPC.ANALYZE_STATUS, 'error');
-      throw err;
-    }
+    // The panel's Refresh and the tray's "Refresh Now" are the same action and now share
+    // one path, so they cannot disagree again and a double press costs one call (TVCM-62).
+    const out = await manualAnalysis.run();
+    if (!out.ok || !out.result) throw new Error(out.message ?? 'Analysis failed');
+    return out.result;
   });
 
   // IPC: raw snapshot

@@ -115,12 +115,29 @@ test('the scheduler does not start while AI is off entirely', () => {
 
 test('Refresh Now checks only the kill switch, never the window', () => {
   // Manual is always allowed while AI is on: pressing Refresh IS the decision to spend.
-  const index = fs.readFileSync(path.join(root, 'src/main/index.ts'), 'utf8');
+  //
+  // TVCM-62 moved this out of the IPC handler into manual-analysis.ts, because the TRAY's
+  // "Refresh Now" did not share it — it went through scheduler.triggerNow(), which asks
+  // the AUTOMATIC gate and so did nothing off-hours. Both controls now use one path, and
+  // that path is where the rule has to hold.
+  const index  = fs.readFileSync(path.join(root, 'src/main/index.ts'), 'utf8');
+  const manual = fs.readFileSync(path.join(root, 'src/main/manual-analysis.ts'), 'utf8');
+
+  // Both controls go through the shared path.
   const handler = index.slice(index.indexOf('ipcMain.handle(IPC.ANALYZE_RUN'));
-  const body = handler.slice(0, handler.indexOf('await runAnalysis') + 40);
-  assert.match(body, /aiGate\.aiManualAllowed/);
-  assert.ok(!/aiAutoAllowed|insideAutoWindow/.test(body),
+  assert.match(handler.slice(0, 900), /manualAnalysis\.run\(\)/, 'the panel button');
+  assert.match(index, /refreshNow:\s*\(\)\s*=>\s*\{\s*void manualAnalysis\.run\(\)/,
+    'the tray item');
+
+  // The shared path asks the kill switch and nothing else. Comments are stripped first:
+  // the module's header quotes the scheduler line it replaced, and an explanation of the
+  // old bug must not read as the bug.
+  const code = manual.split('\n').filter(l => !l.trim().startsWith('*') && !l.trim().startsWith('//')).join('\n');
+  assert.match(index, /manualAllowed:\s*\(\)\s*=>\s*aiGate\.aiManualAllowed/);
+  assert.ok(!/aiAutoAllowed|insideAutoWindow|_autoAllowed/.test(code),
     'the window must not gate a manual press');
+  assert.ok(!/scheduler/i.test(code),
+    'and a manual press must not be able to reach the scheduler at all');
 });
 
 test('the scheduler asks the window before every automatic analysis', () => {
