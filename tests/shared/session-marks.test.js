@@ -263,10 +263,41 @@ test('neighbouring candles on the same side are offset to different levels', () 
   const hits = [0, 1, 2, 3].map(i =>
     at(t + i * 60, { signal: 'bullish', high: 7420, low: 7410 }));
   const { marks } = sm.buildMarks(hits, { barSeconds: 60, priceStep: 1 });
-  const levels = marks.map(m => m.level);
-  assert.deepStrictEqual(levels, [0, 1, 2, 0], 'levels cycle so no two adjacent collide');
+  assert.deepStrictEqual(marks.map(m => m.level), [0, 1, 2, 3],
+    'each adjacent mark steps to the next free level');
   // And the prices really differ, not just the level number.
-  assert.strictEqual(new Set(marks.slice(0, 3).map(m => m.price)).size, 3);
+  assert.strictEqual(new Set(marks.map(m => m.price)).size, 4);
+});
+
+test('clearance scales with the label, which is what the first attempt got wrong', () => {
+  // A fixed gap treats "HM -4.00" and "3BC -0.50 · SPIN -0.50 · SS -0.50" as equally
+  // wide. On Jim's 1-minute chart the long grouped labels still collided even though
+  // every mark had its own position.
+  const t = 1796230120;
+  const short = sm.buildMarks([
+    at(t,       { signal: 'bullish', short: 'HM' }),
+    at(t + 420, { signal: 'bullish', short: 'HM' }),
+  ], { barSeconds: 60, priceStep: 1 }).marks;
+  assert.deepStrictEqual(short.map(m => m.level), [0, 0],
+    'a short label seven bars away is clear of the first');
+
+  // The same gap, but the first mark carries three patterns and is far wider.
+  const wide = sm.buildMarks([
+    at(t, { signal: 'bullish', tag: 'three-black-crows', short: '3BC' }),
+    at(t, { signal: 'bullish', tag: 'bearish-pin-bar',   short: 'SPIN' }),
+    at(t, { signal: 'bullish', tag: 'shooting-star',     short: 'SS' }),
+    at(t + 420, { signal: 'bullish', short: 'HM' }),
+  ], { barSeconds: 60, priceStep: 1 }).marks;
+  assert.strictEqual(wide.length, 2);
+  assert.strictEqual(wide[1].level, 1, 'the wide label pushes its neighbour to the next level');
+});
+
+test('when every level is busy the oldest is reused, not an unbounded stack', () => {
+  const t = 1796230120;
+  const hits = [0, 1, 2, 3, 4].map(i => at(t + i * 60, { signal: 'bullish' }));
+  const { marks } = sm.buildMarks(hits, { barSeconds: 60, priceStep: 1, levels: 4 });
+  assert.deepStrictEqual(marks.map(m => m.level), [0, 1, 2, 3, 0]);
+  assert.ok(marks.every(m => m.level < 4), 'the stack never grows past its levels');
 });
 
 test('marks far apart in time both sit at level 0 — no needless offset', () => {

@@ -129,10 +129,19 @@ function selectMarks(hits, options) {
 // TVCM-63 — one mark per candle, stacked so nothing overlaps
 // ---------------------------------------------------------------------------
 
-/** How many bars apart two marks on the same side must be before they stop colliding. */
+/** The least clearance any two marks on a level need, in bars, however short their labels. */
 const DEFAULT_COLLISION_BARS = 4;
-/** How many vertical levels the stack cycles through before returning to the candle. */
-const DEFAULT_LEVELS = 3;
+/** How many vertical levels the stack can use before it has to reuse one. */
+const DEFAULT_LEVELS = 4;
+/**
+ * Roughly how many bars wide one character of label is.
+ *
+ * This is what the first attempt got wrong. A fixed clearance treats "HM -4.00" and
+ * "3BC -0.50 · SPIN -0.50 · SS -0.50" as equally wide, so on Jim's 1-minute chart the
+ * grouped labels still ran into each other even though every mark had its own position.
+ * Clearance has to scale with the text.
+ */
+const DEFAULT_CHAR_BARS = 0.45;
 
 /** One pattern's piece of a shared label: "SPIN -2.75", or the full name on request. */
 function hitLabel(hit, fullNames) {
@@ -186,19 +195,34 @@ function stackMarks(groups, options) {
   const opts = options || {};
   const barSeconds = Number(opts.barSeconds) > 0 ? Number(opts.barSeconds) : 60;
   const step = Number(opts.priceStep) > 0 ? Number(opts.priceStep) : 1;
-  const within = (Number(opts.collisionBars) >= 0 ? Number(opts.collisionBars) : DEFAULT_COLLISION_BARS) * barSeconds;
+  const floorBars = Number(opts.collisionBars) >= 0 ? Number(opts.collisionBars) : DEFAULT_COLLISION_BARS;
+  const charBars = Number(opts.charBars) > 0 ? Number(opts.charBars) : DEFAULT_CHAR_BARS;
   const levels = Number(opts.levels) > 0 ? Math.floor(Number(opts.levels)) : DEFAULT_LEVELS;
 
-  const last = { bullish: null, bearish: null };
+  /** How much room this mark's label needs to its right, in seconds. */
+  const widthOf = (g) => Math.max(floorBars, Math.ceil(String(g.label || '').length * charBars)) * barSeconds;
+
+  // One occupancy record per level, per side: the last mark placed there.
+  const lastAt = { bullish: new Array(levels).fill(null), bearish: new Array(levels).fill(null) };
+
   for (const g of groups) {
-    const prev = last[g.signal];
-    g.level = (prev !== null && g.time - prev.time <= within) ? (prev.level + 1) % levels : 0;
+    const lane = lastAt[g.signal];
+    // The lowest level whose last occupant's label has finished before this mark starts.
+    let level = lane.findIndex(prev => prev === null || g.time - prev.time >= widthOf(prev));
+    if (level === -1) {
+      // Every level is still busy: reuse the one whose occupant is oldest, which is the
+      // least bad answer and keeps the stack from growing without limit.
+      let oldest = 0;
+      for (let i = 1; i < levels; i++) if (lane[i].time < lane[oldest].time) oldest = i;
+      level = oldest;
+    }
+    g.level = level;
     // Bullish marks hang below the low and march downward; bearish sit above the high and
     // march upward. Either way the stack moves AWAY from the candles, never through them.
     g.price = g.signal === 'bearish'
       ? g.high + step * (g.level + 1)
       : g.low  - step * (g.level + 1);
-    last[g.signal] = g;
+    lane[level] = g;
   }
   return groups;
 }
@@ -342,7 +366,7 @@ ${existingSnippet()}
 }
 
 module.exports = {
-  DEFAULT_CAP, BULL_COLOR, BEAR_COLOR, DEFAULT_COLLISION_BARS, DEFAULT_LEVELS,
+  DEFAULT_CAP, BULL_COLOR, BEAR_COLOR, DEFAULT_COLLISION_BARS, DEFAULT_LEVELS, DEFAULT_CHAR_BARS,
   hitLabel, groupHits, stackMarks, buildMarks,
   markLabel, markText, markKey, specKey, round2, keyOfShape, isPending, selectMarks, markSpec,
   sessionMarksExpression, clearSessionExpression,
