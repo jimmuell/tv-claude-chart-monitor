@@ -26,7 +26,7 @@
  * Pure: it builds page expressions and does no I/O.
  */
 
-const { SESSION_PREFIX } = require('./chart-highlight.js');
+const { SESSION_PREFIX, SESSION_MARK, SESSION_LEGACY } = require('./chart-highlight.js');
 
 /** How many marks the chart can carry before it stops being readable. */
 const DEFAULT_CAP = 60;
@@ -44,9 +44,29 @@ function markLabel(hit) {
   return `${short} ${n >= 0 ? '+' : '-'}${Math.abs(n).toFixed(2)}`;
 }
 
-/** The full text a session mark carries on the chart, tag and all. */
-function markText(hit) {
-  return `${SESSION_PREFIX}${markLabel(hit)}`;
+/**
+ * The text a session mark carries: the invisible ownership tag, then the label.
+ *
+ * The tag is a zero-width space (TVCM-63) — it is in the string so a sweep can prove the
+ * mark is TVCM's, and it is not on the chart because it has no width.
+ */
+function markText(markOrHit) {
+  const label = typeof markOrHit.label === 'string' ? markOrHit.label : markLabel(markOrHit);
+  return `${SESSION_MARK}${label}`;
+}
+
+/** Two decimals, so a price survives the trip to the chart and back unchanged. */
+function round2(n) { return Math.round(Number(n) * 100) / 100; }
+
+/**
+ * What identifies a drawn mark: where it is and what it says.
+ *
+ * Position is in the key as well as text because a mark's LEVEL changes when a neighbour
+ * appears — the stack has to restack — and a restacked mark must be redrawn rather than
+ * left at its old height.
+ */
+function specKey(spec) {
+  return `${Number(spec.time)}|${round2(spec.price)}|${spec.text}`;
 }
 
 /** Whether this hit's outcome is still open. */
@@ -69,13 +89,11 @@ function markKey(hit) {
 function keyOfShape(shape) {
   if (!shape || typeof shape !== 'object') return null;
   const text = typeof shape.text === 'string' ? shape.text : null;
-  if (text === null || text.indexOf(SESSION_PREFIX) !== 0) return null;
+  if (text === null) return null;
+  if (text.indexOf(SESSION_MARK) !== 0 && text.indexOf(SESSION_LEGACY) !== 0) return null;
   const points = Array.isArray(shape.points) ? shape.points : null;
   if (!points || !points.length || !Number.isFinite(Number(points[0].time))) return null;
-  const label = text.slice(SESSION_PREFIX.length);
-  const short = label.split(' ')[0];
-  const pending = /…\s*$/.test(label);
-  return `${Number(points[0].time)}|${short}|${pending ? 'p' : 's'}`;
+  return `${Number(points[0].time)}|${round2(points[0].price)}|${text}`;
 }
 
 /**
@@ -106,23 +124,127 @@ function selectMarks(hits, options) {
   };
 }
 
-/** Where a mark sits and which way it points: under the low, or over the high. */
-function markSpec(hit) {
-  const bearish = hit.signal === 'bearish';
+
+// ---------------------------------------------------------------------------
+// TVCM-63 — one mark per candle, stacked so nothing overlaps
+// ---------------------------------------------------------------------------
+
+/** How many bars apart two marks on the same side must be before they stop colliding. */
+const DEFAULT_COLLISION_BARS = 4;
+/** How many vertical levels the stack cycles through before returning to the candle. */
+const DEFAULT_LEVELS = 3;
+
+/** One pattern's piece of a shared label: "SPIN -2.75", or the full name on request. */
+function hitLabel(hit, fullNames) {
+  const name = fullNames ? (hit.title || hit.short || hit.tag) : (hit.short || hit.tag);
+  const o = hit && hit.outcome;
+  if (!o || o.pending || !Number.isFinite(Number(o.netAfter))) return `${name} \u2026`;
+  const n = Number(o.netAfter);
+  return `${name} ${n >= 0 ? '+' : '-'}${Math.abs(n).toFixed(2)}`;
+}
+
+/**
+ * Everything that happened on one candle, on one side, as a single mark.
+ *
+ * Two patterns on the same bar used to be two arrows at the same point with two labels
+ * printed over each other. They are one arrow now, and the label lists both.
+ */
+function groupHits(hits, fullNames) {
+  const byKey = new Map();
+  for (const h of (Array.isArray(hits) ? hits : []).filter(Boolean)) {
+    const bearish = h.signal === 'bearish';
+    const key = `${Number(h.endTime)}|${bearish ? 'd' : 'u'}`;
+    let g = byKey.get(key);
+    if (!g) {
+      g = { time: Number(h.endTime), signal: bearish ? 'bearish' : 'bullish',
+            shape: bearish ? 'arrow_down' : 'arrow_up',
+            color: bearish ? BEAR_COLOR : BULL_COLOR,
+            high: Number(h.high), low: Number(h.low), hits: [] };
+      byKey.set(key, g);
+    }
+    g.hits.push(h);
+    if (Number.isFinite(Number(h.high))) g.high = Math.max(g.high, Number(h.high));
+    if (Number.isFinite(Number(h.low)))  g.low  = Math.min(g.low,  Number(h.low));
+  }
+  const out = [...byKey.values()].sort((a, b) => a.time - b.time);
+  for (const g of out) {
+    g.hits.sort((a, b) => String(a.short || '').localeCompare(String(b.short || '')));
+    g.label = g.hits.map(h => hitLabel(h, fullNames)).join(' \u00b7 ');
+  }
+  return out;
+}
+
+/**
+ * Push marks that would sit on top of each other apart, vertically.
+ *
+ * Each side stacks on its own, because a bullish mark under a candle and a bearish mark
+ * over it cannot collide. Within a side, marks closer together than `collisionBars` step
+ * out to the next level and the levels cycle, so a long run of patterns reads as a
+ * staircase rather than a blot.
+ */
+function stackMarks(groups, options) {
+  const opts = options || {};
+  const barSeconds = Number(opts.barSeconds) > 0 ? Number(opts.barSeconds) : 60;
+  const step = Number(opts.priceStep) > 0 ? Number(opts.priceStep) : 1;
+  const within = (Number(opts.collisionBars) >= 0 ? Number(opts.collisionBars) : DEFAULT_COLLISION_BARS) * barSeconds;
+  const levels = Number(opts.levels) > 0 ? Math.floor(Number(opts.levels)) : DEFAULT_LEVELS;
+
+  const last = { bullish: null, bearish: null };
+  for (const g of groups) {
+    const prev = last[g.signal];
+    g.level = (prev !== null && g.time - prev.time <= within) ? (prev.level + 1) % levels : 0;
+    // Bullish marks hang below the low and march downward; bearish sit above the high and
+    // march upward. Either way the stack moves AWAY from the candles, never through them.
+    g.price = g.signal === 'bearish'
+      ? g.high + step * (g.level + 1)
+      : g.low  - step * (g.level + 1);
+    last[g.signal] = g;
+  }
+  return groups;
+}
+
+/**
+ * The marks to draw: filter the patterns, group them onto candles, cap the MARKS (not the
+ * patterns — grouping is what lets a busy chart stay under the cap), then stack them.
+ */
+function buildMarks(hits, options) {
+  const opts = options || {};
+  const cap = Number(opts.cap) > 0 ? Math.floor(Number(opts.cap)) : DEFAULT_CAP;
+  const matched = selectMarks(hits, { tags: opts.tags, signals: opts.signals, cap: Infinity }).shown;
+  const grouped = groupHits(matched, !!opts.fullNames);
+  const shown = grouped.length > cap ? grouped.slice(grouped.length - cap) : grouped;
+  const capped = grouped.length > cap;
+  stackMarks(shown, opts);
   return {
-    key:   markKey(hit),
-    time:  Number(hit.endTime),
-    price: bearish ? Number(hit.high) : Number(hit.low),
-    shape: bearish ? 'arrow_down' : 'arrow_up',
-    text:  markText(hit),
-    color: bearish ? BEAR_COLOR : BULL_COLOR,
+    marks: shown,
+    totalMarks: grouped.length,
+    totalPatterns: matched.length,
+    capped, cap,
+    note: capped ? `showing ${shown.length} of ${grouped.length} marks — filter to see more` : null,
   };
+}
+
+/** One grouped, stacked mark turned into what the page expression needs. */
+function markSpec(mark) {
+  const bearish = mark.signal === 'bearish';
+  const spec = {
+    time:  Number(mark.time ?? mark.endTime),
+    price: round2(Number.isFinite(Number(mark.price))
+      ? Number(mark.price)
+      : (bearish ? Number(mark.high) : Number(mark.low))),
+    shape: mark.shape || (bearish ? 'arrow_down' : 'arrow_up'),
+    text:  markText(mark),
+    color: mark.color || (bearish ? BEAR_COLOR : BULL_COLOR),
+  };
+  spec.key = specKey(spec);
+  return spec;
 }
 
 /** The shared preamble: read every session mark already on the chart, with its key. */
 function existingSnippet() {
   return `
-    var SESSION_PREFIX = ${JSON.stringify(SESSION_PREFIX)};
+    var SESSION_MARK = ${JSON.stringify(SESSION_MARK)};
+    var SESSION_LEGACY = ${JSON.stringify(SESSION_LEGACY)};
     var have = {};
     var removed = [];
     var shapes = [];
@@ -137,10 +259,11 @@ function existingSnippet() {
         text = props ? props.text : null;
         pts = handle && typeof handle.getPoints === 'function' ? handle.getPoints() : null;
       } catch (e) { continue; }
-      if (typeof text !== 'string' || text.indexOf(SESSION_PREFIX) !== 0) continue;
+      if (typeof text !== 'string') continue;
+      if (text.indexOf(SESSION_MARK) !== 0 && text.indexOf(SESSION_LEGACY) !== 0) continue;
       if (!pts || !pts.length) continue;
-      var label = text.slice(SESSION_PREFIX.length);
-      var key = String(pts[0].time) + '|' + label.split(' ')[0] + '|' + (/\\u2026\\s*$/.test(label) ? 'p' : 's');
+      var price = Math.round(Number(pts[0].price) * 100) / 100;
+      var key = String(pts[0].time) + '|' + String(price) + '|' + text;
       have[key] = s.id;
     }`;
 }
@@ -219,7 +342,8 @@ ${existingSnippet()}
 }
 
 module.exports = {
-  DEFAULT_CAP, BULL_COLOR, BEAR_COLOR,
-  markLabel, markText, markKey, keyOfShape, isPending, selectMarks, markSpec,
+  DEFAULT_CAP, BULL_COLOR, BEAR_COLOR, DEFAULT_COLLISION_BARS, DEFAULT_LEVELS,
+  hitLabel, groupHits, stackMarks, buildMarks,
+  markLabel, markText, markKey, specKey, round2, keyOfShape, isPending, selectMarks, markSpec,
   sessionMarksExpression, clearSessionExpression,
 };

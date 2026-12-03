@@ -59,18 +59,24 @@ const HIGHLIGHT_PREFIX = 'TVCM · ';
 const CARD_PREFIX    = HIGHLIGHT_PREFIX + 'card · ';
 
 /**
- * The session marks use a DELIBERATELY SHORT tag, because unlike the card's single box
- * their tag is drawn on the chart sixty times over. Measured 2026-12-02: with the full
- * "TVCM · session · " on every arrow the labels were three times longer than the
- * information in them and overlapped into mush. A shape keeps no hidden string — an arrow
- * exposes only text, color, arrowColor, fontsize, bold, italic, showLabel, frozen and
- * visible — so the tag has to live in the text that is displayed, and its length is a
- * readability cost paid once per mark.
+ * **The session marks carry an INVISIBLE ownership tag** (TVCM-63).
  *
- * It is still an exact match at position 0 of a string Jim's own drawings never begin
- * with: his arrow's text is "" and his fib retracement has no text key at all.
+ * A shape keeps no hidden string — an arrow exposes only text, color, arrowColor,
+ * fontsize, bold, italic, showLabel, frozen and visible — so TVCM-58 had to put the tag
+ * in the text that is drawn, and every one of sixty marks then read "TVCM·SPIN -2.75".
+ * Jim's 2026-12-02 screenshot is mostly tag.
+ *
+ * Measured on his chart 2026-12-03: a zero-width character survives TradingView's
+ * round-trip byte for byte. U+200B is sent and U+200B is read back. So the tag is now a
+ * single zero-width space at position 0 — nothing on screen, an exact match in code, and
+ * a character Jim cannot type by accident into a drawing of his own.
+ *
+ * Both older tags are still recognised, because marks drawn by v0.3.0-v0.3.3 are on the
+ * chart right now and an orphan nobody will remove is the one outcome worse than clutter.
  */
-const SESSION_PREFIX = 'TVCM·';
+const SESSION_MARK   = '\u200b';
+const SESSION_LEGACY = 'TVCM·';
+const SESSION_PREFIX = SESSION_MARK;
 
 /** The label a card's box carries: the card tag, then whatever the pattern is called. */
 function highlightLabel(patternName) {
@@ -92,13 +98,15 @@ function shapeText(shape) {
 function isCardShape(shape) {
   const text = shapeText(shape);
   if (text === null) return false;
-  return text.indexOf(HIGHLIGHT_PREFIX) === 0 && text.indexOf(SESSION_PREFIX) !== 0;
+  if (isSessionShape(shape)) return false;
+  return text.indexOf(HIGHLIGHT_PREFIX) === 0;
 }
 
 /** Is this one of the session-wide marks? */
 function isSessionShape(shape) {
   const text = shapeText(shape);
-  return text !== null && text.indexOf(SESSION_PREFIX) === 0;
+  if (text === null) return false;
+  return text.indexOf(SESSION_MARK) === 0 || text.indexOf(SESSION_LEGACY) === 0;
 }
 
 /**
@@ -109,7 +117,7 @@ function isTvcmShape(shape) {
   if (!shape || typeof shape !== 'object') return false;
   const text = shape.text;
   if (typeof text !== 'string') return false;
-  return text.indexOf(HIGHLIGHT_PREFIX) === 0 || text.indexOf(SESSION_PREFIX) === 0;
+  return text.indexOf(HIGHLIGHT_PREFIX) === 0 || isSessionShape(shape);
 }
 
 /**
@@ -264,7 +272,7 @@ function markRequestFor(pattern) {
 }
 
 module.exports = {
-  HIGHLIGHT_PREFIX, CARD_PREFIX, SESSION_PREFIX,
+  HIGHLIGHT_PREFIX, CARD_PREFIX, SESSION_PREFIX, SESSION_MARK, SESSION_LEGACY,
   highlightLabel, isTvcmShape, isCardShape, isSessionShape, shapeText,
   boxFor, barSecondsFrom, markRequestFor,
   highlightExpression, clearExpression,

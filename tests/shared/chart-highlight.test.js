@@ -234,13 +234,18 @@ test('the draw expression AWAITS createMultipointShape, so ok means a real id', 
 // ever remove — Jim's own drawings are outside it and stay outside it.
 
 test('the card box and the session marks are told apart by their tag', () => {
-  assert.strictEqual(ch.CARD_PREFIX,    'TVCM · card · ');
-  // Short on purpose: this one is DRAWN sixty times over. See the module header.
-  assert.strictEqual(ch.SESSION_PREFIX, 'TVCM·');
-  assert.ok(ch.SESSION_PREFIX.length < 6, 'a tag drawn 60 times must stay short');
+  assert.strictEqual(ch.CARD_PREFIX, 'TVCM · card · ');
+  // TVCM-63: INVISIBLE on purpose. This tag is drawn sixty times over, and a zero-width
+  // space survives TradingView's round-trip byte for byte (measured on Jim's chart), so
+  // the ownership proof costs nothing on screen.
+  assert.strictEqual(ch.SESSION_MARK.codePointAt(0), 0x200b);
+  assert.strictEqual(ch.SESSION_MARK.length, 1, 'one character, zero width');
 
   const card    = { text: 'TVCM · card · Three White Soldiers' };
-  const session = { text: 'TVCM·3WS +4.25' };
+  const session = { text: '\u200b3WS +4.25' };
+  const legacy  = { text: 'TVCM·3WS +4.25' };
+  assert.strictEqual(ch.isSessionShape(legacy), true, 'older marks are still ours to remove');
+  assert.strictEqual(ch.isCardShape(legacy), false, 'and the card sweep must not take them');
   assert.strictEqual(ch.isCardShape(card), true);
   assert.strictEqual(ch.isCardShape(session), false, 'Clear on a card must not touch session marks');
   assert.strictEqual(ch.isSessionShape(session), true);
@@ -252,7 +257,8 @@ test('the card box and the session marks are told apart by their tag', () => {
 
 test("Jim's drawings are outside both families, whatever they say", () => {
   for (const bad of [JIMS_ARROW, JIMS_FIB, null, {}, { text: 'TVCM' },
-                     { text: 'my TVCM · card · note' }, { text: ' TVCM·x' }]) {
+                     { text: 'my TVCM · card · note' }, { text: ' TVCM·x' },
+                     { text: 'x\u200bnot at the start' }]) {
     assert.strictEqual(ch.isCardShape(bad), false, JSON.stringify(bad));
     assert.strictEqual(ch.isSessionShape(bad), false, JSON.stringify(bad));
   }

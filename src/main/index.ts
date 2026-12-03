@@ -613,10 +613,11 @@ const sessionPatterns = require(path.join(app.getAppPath(), 'src/shared/session-
 };
 const sessionMarks = require(path.join(app.getAppPath(), 'src/shared/session-marks.js')) as {
   DEFAULT_CAP: number;
-  selectMarks(hits: unknown[], opts?: unknown): {
-    shown: unknown[]; total: number; capped: boolean; cap: number; note: string | null;
+  buildMarks(hits: unknown[], opts?: unknown): {
+    marks: unknown[]; totalMarks: number; totalPatterns: number;
+    capped: boolean; cap: number; note: string | null;
   };
-  sessionMarksExpression(hits: unknown[]): string;
+  sessionMarksExpression(marks: unknown[]): string;
   clearSessionExpression(): string;
 };
 
@@ -648,6 +649,14 @@ async function scanSessionNow(): Promise<SessionPatternScan> {
       ...row, line: sessionPatterns.summaryLine(row),
     })) as SessionPatternScan['summary'],
   };
+}
+
+/** A chart timeframe ("1", "5", "1D") as seconds per bar. */
+function barSecondsOf(timeframe: string | null): number {
+  const n = Number(timeframe);
+  if (Number.isFinite(n) && n > 0) return n * 60;
+  if (timeframe === 'D' || timeframe === '1D') return 86_400;
+  return 60;
 }
 
 /** How many bars count as "what happened next". A setting, defaulting to five. */
@@ -1719,14 +1728,25 @@ app.on('ready', () => {
       const scan = await scanSessionNow();
       if (!scan.ok) return { ok: false, error: scan.error, shown: 0, total: 0, capped: false,
                              note: null, created: 0, removed: 0, kept: 0, scan };
-      const sel = sessionMarks.selectMarks(scan.hits, {
+      // The vertical step a stacked mark moves by. Derived from the session's own candles
+      // so it is proportional to how far this instrument actually travels in a bar —
+      // a fixed number of points would be invisible on one chart and absurd on another.
+      const ranges = scan.hits
+        .map(h => Number(h.high) - Number(h.low))
+        .filter(r => Number.isFinite(r) && r > 0)
+        .sort((a, b) => a - b);
+      const median = ranges.length ? ranges[Math.floor(ranges.length / 2)] : 1;
+      const sel = sessionMarks.buildMarks(scan.hits, {
         tags: req?.tags, signals: req?.signals, cap: req?.cap ?? sessionMarks.DEFAULT_CAP,
+        fullNames: getSettings().patternFullNames === true,
+        barSeconds: barSecondsOf(scan.timeframe),
+        priceStep: Math.max(0.25, median),
       });
-      const raw = (await evalPage(sessionMarks.sessionMarksExpression(sel.shown))) as string;
+      const raw = (await evalPage(sessionMarks.sessionMarksExpression(sel.marks))) as string;
       const drew = JSON.parse(raw) as { ok: boolean; error?: string; created?: string[]; removed?: string[]; kept?: number };
       return {
         ok: !!drew.ok, error: drew.error,
-        shown: sel.shown.length, total: sel.total, capped: sel.capped, note: sel.note,
+        shown: sel.marks.length, total: sel.totalMarks, capped: sel.capped, note: sel.note,
         created: drew.created?.length ?? 0, removed: drew.removed?.length ?? 0, kept: drew.kept ?? 0,
         scan,
       };
