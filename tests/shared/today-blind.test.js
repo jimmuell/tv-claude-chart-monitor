@@ -244,3 +244,34 @@ test('a day that is merely unanchored for other reasons is not blamed on a missi
     suggest: corrections.suggestMissingFill, describe: corrections.suggestionText,
   }), null, 'with no broker gross there is nothing to solve the price from');
 });
+
+// ── TVCM-65 Task 2: two numbers, one account ────────────────────────────
+//
+// `currentAccount()` answers 1877382; Jim's AMP account is 154683. Probed read-only on
+// 2026-12-07, the broker settles it in one line:
+//
+//     accountsMetainfo() -> [{ id: 1877382, name: "154683", currency: "USD" }]
+//
+// TradingView's internal broker-account id, and AMP's own account number as its name.
+// One account. Wherever TVCM says which account it is reading, it must lead with the
+// number Jim's statements use.
+
+test('the account is named by AMP first, with TradingView\'s id after it', () => {
+  assert.strictEqual(lf.accountLabel({ account: '1877382', accountName: '154683' }),
+    '154683 (TradingView 1877382)');
+});
+
+test('a broker that offers only one of the two still reads sensibly', () => {
+  assert.strictEqual(lf.accountLabel({ account: '1877382', accountName: null }), '1877382');
+  assert.strictEqual(lf.accountLabel({ account: null, accountName: '154683' }), '154683');
+  assert.strictEqual(lf.accountLabel({ account: null, accountName: null }), '?');
+  assert.strictEqual(lf.accountLabel(null), '?');
+  // Paper reports the same string twice; saying it twice would be noise.
+  assert.strictEqual(lf.accountLabel({ account: '9', accountName: '9' }), '9');
+});
+
+test('the page expression asks for the account name as well as the id', () => {
+  const expr = lf.liveFeedExpression();
+  assert.match(expr, /accountsMetainfo/, 'the mapping only exists there');
+  assert.match(expr, /out\.accountName/);
+});

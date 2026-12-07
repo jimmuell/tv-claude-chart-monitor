@@ -467,7 +467,9 @@ export class LiveFeedReader {
       } else if (check.code) {
         this.logOnce(check.code, `[live-feed] ${check.code}: ${check.message}${blindDetail}`);
       } else if (this.loggedCode) {
-        this.log(`[live-feed] recovered — reading ${this.mode} account ${payload.account ?? '?'} via ${source}()`);
+        // TVCM-65: AMP's own account number first, TradingView's internal id after it.
+        this.log(`[live-feed] recovered — reading ${this.mode} account `
+          + `${liveFeed.accountLabel({ account: payload.account, accountName: payload.accountName })} via ${source}()`);
         this.loggedCode = null;
       }
       if ((corrected.withheld || []).length > 0) {

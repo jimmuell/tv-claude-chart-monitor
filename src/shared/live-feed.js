@@ -803,6 +803,23 @@ function positionMismatch(input) {
 }
 
 /**
+ * Which account TVCM is reading, said the way Jim's statements say it (TVCM-65).
+ *
+ * `currentAccount()` answers TradingView's own broker-account id — 1877382 on Jim's
+ * machine — while the number on every AMP statement is 154683. Probed read-only on
+ * 2026-12-07, `accountsMetainfo()` holds both and settles that they are one account:
+ * `[{ id: 1877382, name: "154683", currency: "USD" }]`. So the AMP number leads and
+ * TradingView's id follows it, because the first is the one he can check.
+ */
+function accountLabel(state) {
+  const s = state || {};
+  const amp = s.accountName == null || s.accountName === '' ? null : String(s.accountName);
+  const tv  = s.account == null || s.account === '' ? null : String(s.account);
+  if (amp && tv && amp !== tv) return `${amp} (TradingView ${tv})`;
+  return amp || tv || '?';
+}
+
+/**
  * The fill TVCM thinks is missing, worked out on the path where it REFUSED to price
  * (TVCM-65).
  *
@@ -885,6 +902,17 @@ function liveFeedExpression() {
     };
 
     out.account = typeof broker.currentAccount === 'function' ? String(broker.currentAccount()) : null;
+
+    // TVCM-65: currentAccount() is TradingView's own id (1877382); the number on AMP's
+    // statements (154683) is the metainfo entry's NAME. Both are kept, so wherever TVCM
+    // says which account it read it can lead with the one Jim can check.
+    out.accountName = null;
+    try {
+      let accs = typeof broker.accountsMetainfo === 'function' ? broker.accountsMetainfo() : null;
+      if (accs && typeof accs.then === 'function') accs = await accs;
+      const mine = (accs || []).filter(Boolean).find(a => String(a.id) === String(out.account));
+      if (mine && mine.name != null && String(mine.name) !== '') out.accountName = String(mine.name);
+    } catch (e) { /* one broker without metainfo must not lose the read */ }
 
     // The account's own money, from the live header. Measured 2026-11-16 14:24 with the
     // account FLAT: Purchasing power 5,640.14 equalled Account balance 5,640.14 exactly.
@@ -998,7 +1026,7 @@ module.exports = {
   positionMismatch, POSITION_GRACE_MS,
   brokerSessionGross,
   prevDayBalanceFrom,
-  TRUNCATED_CODE, OUT_OF_WINDOW_REASON, anchorFills, suggestOnFailure, signedQty, sessionsOf,
+  TRUNCATED_CODE, OUT_OF_WINDOW_REASON, anchorFills, suggestOnFailure, accountLabel, signedQty, sessionsOf,
   chicagoStamp, chicagoStampFromIso, sessionDateForEpoch, decodeSide,
   executionsToFills, ordersToFills, fillsFromPayload,
   analyseExecutions, analyseFeed, liveFeedExpression,
