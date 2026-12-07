@@ -1,5 +1,5 @@
 import type { AnalysisResult, AnalysisStatus, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
-  SessionPatternScan, SessionMarksRequest, SessionMarksResult } from '../shared/types';
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult, ChartChange } from '../shared/types';
 
 declare global {
   interface Window {
@@ -30,6 +30,7 @@ declare global {
       markPatternOnChart(payload: ChartMarkPayload): Promise<ChartMarkResult>;
       clearPatternOnChart(): Promise<ChartMarkResult>;
       onAiModeChange(cb: (mode: import('../shared/types').AiMode) => void): () => void;
+      onChartChanged(cb: (change: ChartChange) => void): () => void;
       scanSessionPatterns(): Promise<SessionPatternScan>;
       showSessionMarks(req: SessionMarksRequest): Promise<SessionMarksResult>;
       hideSessionMarks(): Promise<SessionMarksResult>;

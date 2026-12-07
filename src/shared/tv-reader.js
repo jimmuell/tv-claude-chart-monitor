@@ -127,7 +127,11 @@ const PRICE_POLL_EXPR = `(() => {
       const data = series && typeof series.data === "function" ? series.data() : null;
       const last = readBars(data && data.m_bars, 1)[0];
       if (!last) return { error: "TVCM-ALERT-NO-BAR" };
-      return { price: last.close, symbol: chart.symbol() };
+      // TVCM-64: the chart's identity rides back on the poll that already runs every
+      // five seconds, so a timeframe or symbol change is noticed without a second read.
+      // Guarded, because the price half of this expression is load-bearing for alerts.
+      const timeframe = typeof chart.resolution === "function" ? chart.resolution() : null;
+      return { price: last.close, symbol: chart.symbol(), timeframe: timeframe == null ? null : String(timeframe) };
     } catch(e) { return null; }
   })()`;
 

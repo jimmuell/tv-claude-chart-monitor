@@ -332,6 +332,14 @@ const CommentaryCard: React.FC<{
     setMarkError(null);
   }, [commentary]);
 
+  // TVCM-64: Jim changed the chart's timeframe or symbol, so the main process took the
+  // box off — it bounded candle times that no longer exist. The button has to stop
+  // saying "Clear from chart" about a box that is already gone.
+  React.useEffect(() => window.api.onChartChanged(() => {
+    setMarkedPattern(null);
+    setMarkError(null);
+  }), []);
+
   /** Box this card's candles, or take the box away when it is already this card's. */
   const toggleMark = React.useCallback(async (index: number, pattern: CandlestickPattern) => {
     const want = nextMarkState(markedPattern, index);

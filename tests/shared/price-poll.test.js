@@ -91,3 +91,28 @@ test('returns null when TradingView is not reachable at all', () => {
   assert.strictEqual(runPoll({ TradingViewApi: { activeChart: () => null } }), null,
     'activeChart() returned null');
 });
+
+// ── TVCM-64: the same poll reports which chart it read ──────────────────
+//
+// Everything TVCM draws is pinned to a bar TIME and a PRICE, so a timeframe or symbol
+// change makes its marks a lie. Noticing that needs the chart's identity read every few
+// seconds — and this expression is ALREADY evaluated every five seconds for the
+// price-crossing alerts. Carrying the timeframe back on it costs no extra round trip.
+
+test('the poll reports the timeframe it read, beside the price', () => {
+  const win = fakeWindow(fakeBars(0, 10));
+  const chart = win.TradingViewApi.activeChart();
+  win.TradingViewApi.activeChart = () => ({ ...chart, resolution: () => '5' });
+  const got = runPoll(win);
+  assert.strictEqual(got.timeframe, '5');
+  assert.strictEqual(got.symbol, 'CME_MINI:MES1!');
+  assert.strictEqual(typeof got.price, 'number');
+});
+
+test('a chart that cannot say its timeframe still gives up its price', () => {
+  // The alert poller is the load-bearing half of this expression. It must not start
+  // failing because a TradingView build drops resolution().
+  const got = runPoll(fakeWindow(fakeBars(0, 10)));
+  assert.strictEqual(typeof got.price, 'number');
+  assert.strictEqual(got.timeframe, null);
+});

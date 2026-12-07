@@ -299,6 +299,18 @@ export function SessionPatternsPanel({ timeframe }: { timeframe?: string | null 
     /* eslint-disable-next-line */
   }, [tags, bull, bear]);
 
+  // TVCM-64: Jim changed the chart's timeframe or symbol. The main process has already
+  // swept TVCM's own marks — they were pinned to bar times that no longer land on a
+  // candle — so this re-scans for the chart that is there now and redraws if the marks
+  // were up. Waiting for the 45-second timer would leave the panel describing a chart
+  // Jim is no longer looking at.
+  React.useEffect(() => {
+    const off = window.api.onChartChanged(() => {
+      void refresh(shown ? true : false);
+    });
+    return off;
+  }, [shown, refresh]);
+
   /** Switch between "SPIN" and "Bearish Pin Bar" on the chart, and redraw if marks are up. */
   const toggleFullNames = async (on: boolean) => {
     setFullNames(on);

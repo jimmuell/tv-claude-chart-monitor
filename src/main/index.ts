@@ -25,7 +25,7 @@ import { runStartupStep, startupFailureText, type StartupFailure } from './start
 import { RecommendationStore } from './recommendation-store';
 import { GradeRunner } from './grade-runner';
 import type { AnalysisResult, PatternMarker, AlertCreatePayload, AutoTradeOutcome, AutoTradeStatus, OrderImportState, ChartMarkPayload, ChartMarkResult,
-  SessionPatternScan, SessionMarksRequest, SessionMarksResult, SessionPatternHit,
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult, SessionPatternHit, ChartChange,
   AiMode } from '../shared/types';
 import { Scheduler } from './scheduler';
 import { IPC } from '../shared/types';
@@ -619,6 +619,16 @@ const sessionMarks = require(path.join(app.getAppPath(), 'src/shared/session-mar
   };
   sessionMarksExpression(marks: unknown[]): string;
   clearSessionExpression(): string;
+  stackPlanFor(input: unknown): { priceStep: number; levels: number };
+};
+
+// TVCM-64: notices when Jim changes the chart under TVCM's own marks.
+const chartWatch = require(path.join(app.getAppPath(), 'src/shared/chart-watch.js')) as {
+  createChartWatch(deps: {
+    clearSessionMarks?: () => Promise<unknown>;
+    clearCardBox?:      () => Promise<unknown>;
+    notify?:            (change: ChartChange) => void;
+  }): { see(reading: unknown): Promise<ChartChange | null>; current(): unknown };
 };
 
 /** How far back to ask for bars when scanning a session. TradingView answers with what it has. */
@@ -649,6 +659,34 @@ async function scanSessionNow(): Promise<SessionPatternScan> {
       ...row, line: sessionPatterns.summaryLine(row),
     })) as SessionPatternScan['summary'],
   };
+}
+
+/**
+ * How much price the chart is showing, and how tall the pane is in pixels (TVCM-64).
+ *
+ * Read-only and cheap. Null when the chart will not say — a parked renderer, a chart
+ * mid-load, no CDP — and the caller then falls back to the old bar-range rule rather
+ * than drawing nothing.
+ */
+async function readChartViewport(): Promise<{ priceRange: number; panePixels: number } | null> {
+  try {
+    const out = (await evalPage(`(() => {
+      try {
+        var chart = window.TradingViewApi.activeChart();
+        var pane = chart.getPanes ? chart.getPanes()[0] : null;
+        if (!pane) return null;
+        var ps = pane.getMainSourcePriceScale ? pane.getMainSourcePriceScale() : null;
+        var r = ps && ps.getVisiblePriceRange ? ps.getVisiblePriceRange() : null;
+        var h = typeof pane.getHeight === 'function' ? pane.getHeight() : null;
+        if (!r || h == null) return null;
+        return { priceRange: Math.abs(Number(r.to) - Number(r.from)), panePixels: Number(h) };
+      } catch (e) { return null; }
+    })()`)) as { priceRange?: number; panePixels?: number } | null;
+    if (!out || !Number.isFinite(Number(out.priceRange)) || !Number.isFinite(Number(out.panePixels))) return null;
+    return { priceRange: Number(out.priceRange), panePixels: Number(out.panePixels) };
+  } catch {
+    return null;
+  }
 }
 
 /** A chart timeframe ("1", "5", "1D") as seconds per bar. */
@@ -1728,19 +1766,29 @@ app.on('ready', () => {
       const scan = await scanSessionNow();
       if (!scan.ok) return { ok: false, error: scan.error, shown: 0, total: 0, capped: false,
                              note: null, created: 0, removed: 0, kept: 0, scan };
-      // The vertical step a stacked mark moves by. Derived from the session's own candles
-      // so it is proportional to how far this instrument actually travels in a bar —
-      // a fixed number of points would be invisible on one chart and absurd on another.
+      // The vertical step a stacked mark moves by, and how many levels there is room
+      // for. TVCM-64: this used to be the median RANGE of the patterns found, which
+      // scales with the TIMEFRAME while the price window on screen does not — at 5
+      // minutes it flung 14 of 18 marks clean off the chart. It comes from the window
+      // the chart is actually showing now; the median is only the fallback for when
+      // the chart will not say.
       const ranges = scan.hits
         .map(h => Number(h.high) - Number(h.low))
         .filter(r => Number.isFinite(r) && r > 0)
         .sort((a, b) => a - b);
       const median = ranges.length ? ranges[Math.floor(ranges.length / 2)] : 1;
+      const view = await readChartViewport();
+      const plan = sessionMarks.stackPlanFor({
+        visiblePriceRange: view?.priceRange ?? null,
+        panePixels: view?.panePixels ?? null,
+        medianBarRange: median,
+      });
       const sel = sessionMarks.buildMarks(scan.hits, {
         tags: req?.tags, signals: req?.signals, cap: req?.cap ?? sessionMarks.DEFAULT_CAP,
         fullNames: getSettings().patternFullNames === true,
         barSeconds: barSecondsOf(scan.timeframe),
-        priceStep: Math.max(0.25, median),
+        priceStep: plan.priceStep,
+        levels: plan.levels,
       });
       const raw = (await evalPage(sessionMarks.sessionMarksExpression(sel.marks))) as string;
       const drew = JSON.parse(raw) as { ok: boolean; error?: string; created?: string[]; removed?: string[]; kept?: number };
@@ -1854,10 +1902,25 @@ app.on('ready', () => {
   // Latches the coded error so a persistent fault is logged once, not every 5 s.
   let alertNoBarLogged = false;
 
+  // TVCM-64: the same five-second read tells TVCM which chart it is looking at. When
+  // Jim changes the timeframe or the symbol, every mark TVCM drew is pinned to bar
+  // times and prices that no longer mean anything — so they come off at once and the
+  // panel is told, instead of sitting there wrong until the next 45-second redraw.
+  const watcher = chartWatch.createChartWatch({
+    clearSessionMarks: () => evalPage(sessionMarks.clearSessionExpression()),
+    clearCardBox:      () => evalPage(chartHighlight.clearExpression()),
+    notify: (change) => {
+      console.log(`[chart-watch] chart changed: ${change.from.symbol} ${change.from.timeframe} ` +
+                  `-> ${change.to.symbol} ${change.to.timeframe} — TVCM's own marks swept`);
+      mainWindow?.webContents.send(IPC.CHART_CHANGED, change);
+    },
+  });
+
   setInterval(async () => {
     try {
       const result = (await evalPage(PRICE_POLL_EXPR)) as
-        { price?: number; symbol?: string; error?: string } | null;
+        { price?: number; symbol?: string; timeframe?: string; error?: string } | null;
+      await watcher.see(result);
       if (result && typeof result.price === 'number' && result.symbol) {
         alertNoBarLogged = false;
         checkCrossings(result.price, result.symbol);

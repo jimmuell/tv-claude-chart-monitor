@@ -64,6 +64,8 @@ export const IPC = {
   SESSION_MARKS_HIDE:        'sessionMarks:hide',
   /** TVCM-61: the analysis mode changed without the panel asking. */
   AI_WINDOW_STATUS_PUSH:     'ai:windowStatusPush',
+  /** TVCM-64: Jim changed the chart's timeframe or symbol — TVCM's marks were stale. */
+  CHART_CHANGED:             'chart:changed',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -249,6 +251,23 @@ export interface SessionMarksResult {
   removed: number;
   kept:    number;
   scan?:   SessionPatternScan;
+}
+
+/** A chart TVCM's drawings belonged to: which instrument, on which timeframe. */
+export interface ChartIdentity {
+  symbol:    string;
+  timeframe: string;
+}
+
+/**
+ * TVCM-64: Jim changed the chart under TVCM's own marks, so they were swept and the
+ * panel has to re-scan for the chart that is actually there now.
+ */
+export interface ChartChange {
+  from: ChartIdentity;
+  to:   ChartIdentity;
+  symbolChanged:    boolean;
+  timeframeChanged: boolean;
 }
 
 /** Which mode TVCM's analysis is in, decided once in ai-gate.js (TVCM-61). */

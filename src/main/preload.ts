@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
-  SessionPatternScan, SessionMarksRequest, SessionMarksResult, AiMode } from '../shared/types';
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult, AiMode, ChartChange } from '../shared/types';
 
 contextBridge.exposeInMainWorld('api', {
   requestAnalysis: () => ipcRenderer.invoke(IPC.ANALYZE_RUN),
@@ -69,6 +69,12 @@ contextBridge.exposeInMainWorld('api', {
     const handler = (_e: unknown, mode: AiMode) => cb(mode);
     ipcRenderer.on(IPC.AI_WINDOW_STATUS_PUSH, handler);
     return () => ipcRenderer.removeListener(IPC.AI_WINDOW_STATUS_PUSH, handler);
+  },
+  // TVCM-64: Jim changed the chart's timeframe or symbol and TVCM swept its own marks.
+  onChartChanged: (cb: (change: ChartChange) => void): (() => void) => {
+    const handler = (_e: unknown, change: ChartChange) => cb(change);
+    ipcRenderer.on(IPC.CHART_CHANGED, handler);
+    return () => ipcRenderer.removeListener(IPC.CHART_CHANGED, handler);
   },
   scanSessionPatterns: (): Promise<SessionPatternScan> =>
     ipcRenderer.invoke(IPC.SESSION_PATTERNS_SCAN),
