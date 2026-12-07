@@ -803,6 +803,50 @@ function positionMismatch(input) {
 }
 
 /**
+ * The ledger anchored with Jim's accepted corrections already in it (TVCM-66).
+ *
+ * The order used to be the other way round and it was circular. `anchorFills` ran on the
+ * RAW rows; if no flat point could be found the reader refused and returned, and the
+ * corrections were applied on the line below — the one that never executed. So a
+ * correction could only take effect once the ledger anchored, and the ledger could only
+ * anchor once the correction took effect. On 2026-12-07 Jim pressed Add, the correction
+ * was written correctly, and nothing happened for the rest of the day.
+ *
+ * Nothing about WHICH corrections may apply changes here: the tick check, the bar range
+ * and the "never invent a session" guard all still live in `applyCorrections`, which is
+ * injected rather than required so this file keeps no opinion about correction policy.
+ * The merged fills come back on `fills`, already corrected, so the caller prices THOSE —
+ * applying them a second time would double count, because a correction's own fill is
+ * deliberately not allowed to supersede it.
+ */
+function anchorWithCorrections(fills, livePositionQty, options) {
+  const o = options || {};
+  const rows = (fills || []).filter(Boolean);
+  let merged = rows, appliedIds = [], superseded = [], withheld = [];
+  if (typeof o.apply === 'function' && Array.isArray(o.corrections) && o.corrections.length > 0) {
+    try {
+      const out = o.apply(rows, o.corrections, { mode: o.mode || 'live' });
+      merged     = out.fills || rows;
+      appliedIds = out.appliedIds || [];
+      superseded = out.superseded || [];
+      withheld   = out.withheld || [];
+    } catch (_e) {
+      // A correction store that cannot be read must leave the refusal standing, not
+      // take the whole read down with it.
+      merged = rows;
+    }
+  }
+  const anchored = anchorFills(merged, livePositionQty, {
+    historyTruncated: o.historyTruncated, currentSession: o.currentSession,
+  });
+  // `correctedFills` is every row INCLUDING what Jim accepted, whether or not the anchor
+  // succeeded. The refusal path solves the next suggestion against these: run on the raw
+  // rows it would keep suggesting the fill he has already added, and the banner would
+  // never clear.
+  return { ...anchored, correctedFills: merged, appliedIds, superseded, withheld };
+}
+
+/**
  * Which account TVCM is reading, said the way Jim's statements say it (TVCM-65).
  *
  * `currentAccount()` answers TradingView's own broker-account id — 1877382 on Jim's
@@ -1026,7 +1070,7 @@ module.exports = {
   positionMismatch, POSITION_GRACE_MS,
   brokerSessionGross,
   prevDayBalanceFrom,
-  TRUNCATED_CODE, OUT_OF_WINDOW_REASON, anchorFills, suggestOnFailure, accountLabel, signedQty, sessionsOf,
+  TRUNCATED_CODE, OUT_OF_WINDOW_REASON, anchorFills, anchorWithCorrections, suggestOnFailure, accountLabel, signedQty, sessionsOf,
   chicagoStamp, chicagoStampFromIso, sessionDateForEpoch, decodeSide,
   executionsToFills, ordersToFills, fillsFromPayload,
   analyseExecutions, analyseFeed, liveFeedExpression,

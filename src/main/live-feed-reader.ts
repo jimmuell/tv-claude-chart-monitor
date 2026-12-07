@@ -53,7 +53,7 @@ export function emptyLiveFeedState(mode: 'live' | 'paper'): LiveFeedState {
     mode, brokerId: null, account: null, available: false, state: 'disconnected',
     reason: null, switchHint: null, session: null, fallbackSession: null, currentSession: null,
     source: null, brokerProfit: null, brokerQty: null, positionMismatch: null, crossCheck: null,
-    suggestion: null, appliedCorrections: [],
+    suggestion: null, appliedCorrections: [], correctionsWithheld: [], correctionsSuperseded: [],
     executionCount: 0, fillCount: 0, skippedCount: 0, openPositionCount: null,
     readAt: null, lastAttemptAt: null, errorCode: null, errorMessage: null, warn: false,
   };
@@ -307,9 +307,19 @@ export class LiveFeedReader {
                      coveredSessions: (journalled.sessions || []).map((x: any) => x.sessionDate),
                      outOfWindowSessions: [], fills: rawFills };
       } else {
-        anchored = liveFeed.anchorFills(feed.fills, liveFeed.sumPositionQty(payload.positions), {
+        // TVCM-66. Jim's accepted corrections are folded in BEFORE the walk back, because
+        // the order used to be circular: a correction could only apply once the ledger
+        // anchored, and the ledger could only anchor once the correction applied. He
+        // pressed Add on 2026-12-07, the correction was written correctly, and nothing
+        // happened for the rest of the day. Which corrections may apply is unchanged —
+        // the tick check, the bar range and the "never invent a session" guard all still
+        // live in applyCorrections.
+        anchored = liveFeed.anchorWithCorrections(feed.fills, liveFeed.sumPositionQty(payload.positions), {
           historyTruncated: payload.historyTruncated === true,
           currentSession:   currentSessionDate(new Date(at)),
+          corrections:      this.corrections(),
+          mode:             this.mode,
+          apply:            corrections.applyCorrections,
         });
         if (!anchored.anchored) {
           // TVCM-65. The refusal used to end here, which is why Jim spent a morning with
@@ -318,7 +328,9 @@ export class LiveFeedReader {
           // was Buy 5 @ 7219.75, and with it the day came to the broker's own figure to
           // the cent. That solve lived AFTER this line, so it was never reached. It is
           // offered now, so the menu bar can name the fix instead of saying "retrying".
-          const unpriced = liveFeed.suggestOnFailure(anchored, feed.fills, {
+          // Solved against the rows Jim has ALREADY corrected, so an accepted fill is
+          // never suggested back to him (TVCM-66).
+          const unpriced = liveFeed.suggestOnFailure(anchored, anchored.correctedFills || feed.fills, {
             currentSession: currentSessionDate(new Date(at)),
             brokerQty: liveFeed.sumPositionQty(payload.positions),
             brokerGross: this.brokerGross(payload),
@@ -328,10 +340,14 @@ export class LiveFeedReader {
           return this.hardFail(at, payload, 'unreadable', liveFeed.TRUNCATED_CODE,
                                anchored.reason, unpriced);
         }
-        // Jim's accepted corrections are part of every calculation from here on.
-        corrected = corrections.analyseWithCorrections(anchored.fills, this.corrections(), {
+        // The fills are ALREADY corrected, so nothing is applied a second time here — a
+        // correction's own fill is deliberately not allowed to supersede it, so a second
+        // pass would double count. The bookkeeping travels with the anchor instead.
+        corrected = corrections.analyseWithCorrections(anchored.fills, [], {
           mode: this.mode, perContractSideFee: this.feeRate(), skipped: feed.skipped,
         });
+        corrected = { ...corrected, appliedIds: anchored.appliedIds || [],
+                      superseded: anchored.superseded || [], withheld: anchored.withheld || [] };
         result = corrected.result;
         rawFills = anchored.fills || [];
       }
@@ -454,6 +470,9 @@ export class LiveFeedReader {
           : null,
         suggestion,
         appliedCorrections: corrected.appliedIds,
+        // TVCM-66: a refusal must be visible, not just logged.
+        correctionsWithheld:   corrected.withheld   ?? [],
+        correctionsSuperseded: corrected.superseded ?? [],
         crossCheck: { state: check.state, code: check.code, delta: check.delta, message: check.message },
         // A position mismatch outranks the informational cross-check: it means a fill is
         // missing, which makes every number on screen suspect. A difference against the
