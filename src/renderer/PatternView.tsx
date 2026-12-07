@@ -304,11 +304,13 @@ export function SessionPatternsPanel({ timeframe }: { timeframe?: string | null 
   // candle — so this re-scans for the chart that is there now and redraws if the marks
   // were up. Waiting for the 45-second timer would leave the panel describing a chart
   // Jim is no longer looking at.
+  //
+  // Guarded on the function existing: in dev the renderer hot-reloads while the preload
+  // does not, so a panel built against a newer bridge would otherwise throw on mount and
+  // take "Today's patterns" down over a feature that is merely absent.
   React.useEffect(() => {
-    const off = window.api.onChartChanged(() => {
-      void refresh(shown ? true : false);
-    });
-    return off;
+    if (typeof window.api.onChartChanged !== 'function') return;
+    return window.api.onChartChanged(() => { void refresh(shown); });
   }, [shown, refresh]);
 
   /** Switch between "SPIN" and "Bearish Pin Bar" on the chart, and redraw if marks are up. */
