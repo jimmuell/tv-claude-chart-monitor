@@ -390,3 +390,75 @@ test('the label can spell the patterns out instead of abbreviating', () => {
   ], { fullNames: true });
   assert.strictEqual(marks[0].label, 'Bearish Pin Bar -2.75');
 });
+
+// ── TVCM-64: the stack has to fit on the chart, on any timeframe ─────────
+//
+// The vertical step used to be the median RANGE of the patterns found — on Jim's
+// 1-minute chart about two and a half points, which looked right. On his 5-minute chart
+// the same rule gave 13.75 points a level: four levels reached 55 points away from the
+// candle, and the visible price window was only 65 points tall. Measured 2026-12-06,
+// **14 of the 18 marks inside the visible window were drawn off the top or the bottom of
+// it.** The step has to come from how much room the chart actually has, not from how far
+// the instrument happens to travel in a bar.
+//
+// "No overlap" is a statement about PIXELS, so the step is computed in pixels and
+// converted to points through the visible range — which makes it the same gap on a
+// 1-minute chart, a 5-minute chart and an instrument that trades in cents.
+
+test('the vertical step is a fixed number of pixels, whatever the timeframe', () => {
+  // The same pane, the same price window: the same step in points.
+  const oneMin  = sm.stackPlanFor({ visiblePriceRange: 65, panePixels: 843, medianBarRange: 2.5 });
+  const fiveMin = sm.stackPlanFor({ visiblePriceRange: 65, panePixels: 843, medianBarRange: 13.75 });
+  assert.strictEqual(oneMin.priceStep, fiveMin.priceStep,
+    'the bar range must no longer decide how far a mark is flung');
+  assert.strictEqual(oneMin.levels, fiveMin.levels);
+});
+
+test('the whole stack fits inside the visible price window', () => {
+  const plan = sm.stackPlanFor({ visiblePriceRange: 65, panePixels: 843, medianBarRange: 13.75 });
+  const furthest = plan.priceStep * plan.levels;
+  assert.ok(furthest < 65 * 0.35,
+    `the top level must stay well inside the window, got ${furthest} of 65 points`);
+  assert.ok(plan.levels >= 4, 'and there must still be room to stack');
+});
+
+test('a narrow price window gives a small step, a wide one a large step', () => {
+  const tight = sm.stackPlanFor({ visiblePriceRange: 10, panePixels: 843 });
+  const wide  = sm.stackPlanFor({ visiblePriceRange: 200, panePixels: 843 });
+  assert.ok(wide.priceStep > tight.priceStep * 10,
+    'the step must track the window, because that is what "a label high" means');
+});
+
+test('the step never collapses below a tick', () => {
+  const plan = sm.stackPlanFor({ visiblePriceRange: 0.4, panePixels: 843 });
+  assert.ok(plan.priceStep >= 0.25, `got ${plan.priceStep}`);
+});
+
+test('a chart that will not say how tall it is falls back to the old rule, unchanged', () => {
+  for (const bad of [{}, { visiblePriceRange: 0, panePixels: 843 },
+                     { visiblePriceRange: 65, panePixels: 0 },
+                     { visiblePriceRange: NaN, panePixels: 843 }, null, undefined]) {
+    const plan = sm.stackPlanFor({ ...(bad || {}), medianBarRange: 13.75 });
+    assert.strictEqual(plan.priceStep, 13.75, JSON.stringify(bad));
+    assert.strictEqual(plan.levels, sm.DEFAULT_LEVELS, 'and the old level count with it');
+  }
+  // No median either: still a step, never zero.
+  assert.strictEqual(sm.stackPlanFor({}).priceStep, 0.25);
+});
+
+test('the plan drives the stack, so 5m marks stay beside their candles', () => {
+  // Three bearish patterns in a row, 5 minutes apart: they must stack, and the highest
+  // of them must still be within the visible window of the candle it belongs to.
+  const t = 1796230200, step5 = 300;
+  const hits = [0, 1, 2].map(i => at(t + i * step5, {
+    signal: 'bearish', tag: 'three-black-crows', short: '3BC',
+    high: 7300, low: 7290, outcome: { pending: false, netAfter: -3 },
+  }));
+  const plan = sm.stackPlanFor({ visiblePriceRange: 65, panePixels: 843 });
+  const { marks } = sm.buildMarks(hits, { barSeconds: step5, ...plan });
+  assert.strictEqual(marks.length, 3);
+  assert.deepStrictEqual(marks.map(m => m.level), [0, 1, 2], 'they must stack, not pile up');
+  const furthest = Math.max(...marks.map(m => m.price)) - 7300;
+  assert.ok(furthest < 65 / 2,
+    `the highest mark must stay on screen, got ${furthest} points above the high`);
+});

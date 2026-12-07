@@ -143,6 +143,50 @@ const DEFAULT_LEVELS = 4;
  */
 const DEFAULT_CHAR_BARS = 0.45;
 
+/**
+ * How tall one level of the stack is, in PIXELS. A 10px label plus the room it needs not
+ * to touch the one above it.
+ */
+const LEVEL_PIXELS = 18;
+/** At most this much of the chart's height may be given over to the stack. */
+const MAX_STACK_SHARE = 0.22;
+/** However tall the pane, the stack stops here — past this it is clutter, not a staircase. */
+const MAX_LEVELS = 8;
+
+/**
+ * How far apart to stack marks, and how many levels to use (TVCM-64).
+ *
+ * The step used to be the median RANGE of the patterns found. That reads as sensible and
+ * is not: it scales with the TIMEFRAME, while the price window on screen does not. On
+ * Jim's 1-minute chart the rule gave about 2.5 points a level and looked right. On the
+ * same instrument at 5 minutes it gave 13.75, so four levels reached 55 points from the
+ * candle against a visible window 65 points tall — measured 2026-12-06, **14 of the 18
+ * marks inside the visible window were drawn off the top or the bottom of it.**
+ *
+ * "Two labels do not overlap" is a statement about pixels, so the step is a fixed number
+ * of pixels converted into points through the window the chart is actually showing. That
+ * is the same gap at 1 minute, at 5 minutes, and on an instrument that trades in cents.
+ *
+ * When the chart will not say how tall it is — a parked renderer, a read that failed —
+ * the old rule is used unchanged, because a worse stack is better than no marks.
+ */
+function stackPlanFor(input) {
+  const i = input || {};
+  const range  = Number(i.visiblePriceRange);
+  const pixels = Number(i.panePixels);
+  if (!Number.isFinite(range) || range <= 0 || !Number.isFinite(pixels) || pixels <= 0) {
+    const median = Number(i.medianBarRange);
+    return {
+      priceStep: Math.max(0.25, Number.isFinite(median) && median > 0 ? median : 0),
+      levels: DEFAULT_LEVELS,
+    };
+  }
+  const pointsPerPixel = range / pixels;
+  const levels = Math.max(2, Math.min(MAX_LEVELS,
+    Math.floor((pixels * MAX_STACK_SHARE) / LEVEL_PIXELS)));
+  return { priceStep: Math.max(0.25, LEVEL_PIXELS * pointsPerPixel), levels };
+}
+
 /** One pattern's piece of a shared label: "SPIN -2.75", or the full name on request. */
 function hitLabel(hit, fullNames) {
   const name = fullNames ? (hit.title || hit.short || hit.tag) : (hit.short || hit.tag);
@@ -367,6 +411,7 @@ ${existingSnippet()}
 
 module.exports = {
   DEFAULT_CAP, BULL_COLOR, BEAR_COLOR, DEFAULT_COLLISION_BARS, DEFAULT_LEVELS, DEFAULT_CHAR_BARS,
+  LEVEL_PIXELS, MAX_STACK_SHARE, MAX_LEVELS, stackPlanFor,
   hitLabel, groupHits, stackMarks, buildMarks,
   markLabel, markText, markKey, specKey, round2, keyOfShape, isPending, selectMarks, markSpec,
   sessionMarksExpression, clearSessionExpression,
