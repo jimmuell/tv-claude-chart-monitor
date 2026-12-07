@@ -637,8 +637,20 @@ function anchorFills(fills, livePositionQty, options) {
   if (livePositionQty === null || livePositionQty === undefined || !Number.isFinite(Number(livePositionQty))) {
     return { fills: [], anchorTime: null, anchored: false, truncated: true,
              coveredSessions: [], droppedSessions: sessionsOf(rows), outOfWindowSessions: outOfWindow,
+             todayPriceable: false, todayShortfall: null,
              reason: 'the broker reported no position to anchor the ledger against' };
   }
+
+  // TVCM-65. The position today's rows imply was ALREADY open when today's first fill
+  // landed: walk the broker's live quantity back through today alone. Zero means today's
+  // rows and the broker agree; anything else is the number of contracts the rows are
+  // missing, and it is the single most useful fact on the failure path — it is what
+  // `suggestMissingFill` needs, and it is what Jim has to be told instead of a sentence
+  // about a session a fortnight ago.
+  const todayShortfall = opts.currentSession == null
+    ? null
+    : all.filter(r => r.sessionDate === opts.currentSession)
+         .reduce((q, r) => q - signedQty(r), Number(livePositionQty));
 
   // The first visible row of each session. A session whose earliest row is not the
   // anchor has rows before the anchor, so it cannot be priced from it.
@@ -661,11 +673,22 @@ function anchorFills(fills, livePositionQty, options) {
     if (position === 0 && firstOfSession.has(i)) usable.push(i);
   }
   if (usable.length === 0) {
+    // TVCM-65: say which fault this is. When today's own rows disagree with the broker's
+    // position, that disagreement is the cause and a correction fixes it — on 2026-12-07
+    // the old wording blamed 2026-11-24 being out of the window, which was true, had
+    // nothing to do with it, and sent Jim looking in the wrong place for an afternoon.
+    const short = Number(todayShortfall);
+    const rowsDisagree = opts.currentSession != null && Number.isFinite(short) && short !== 0;
     return { fills: [], anchorTime: null, anchored: false, truncated: true,
              coveredSessions: [], droppedSessions: sessionsOf(rows), outOfWindowSessions: outOfWindow,
-             reason: outOfWindow.length > 0
-               ? `${outOfWindow.join(', ')} is ${OUT_OF_WINDOW_REASON}, and nothing older starts from a flat position`
-               : 'the visible history never reaches a session that starts from a flat position, so no part of it can be priced' };
+             todayPriceable: false, todayShortfall: Number.isFinite(short) ? short : null,
+             reason: rowsDisagree
+               ? `${opts.currentSession} cannot be priced: its fills disagree with the broker by `
+                 + `${Math.abs(short)} contract${Math.abs(short) === 1 ? '' : 's'}, so a fill is missing from `
+                 + "TradingView's records"
+               : outOfWindow.length > 0
+                 ? `${outOfWindow.join(', ')} is ${OUT_OF_WINDOW_REASON}, and nothing older starts from a flat position`
+                 : 'the visible history never reaches a session that starts from a flat position, so no part of it can be priced' };
   }
 
   // The oldest usable point keeps the most history that can be trusted.
@@ -696,6 +719,9 @@ function anchorFills(fills, livePositionQty, options) {
     droppedSessions: dropped,
     /** Sessions left unpriced because the window may not have shown all of them. */
     outOfWindowSessions: outOfWindow,
+    /** TVCM-65: whether TODAY is among the sessions that priced. The only one Jim acts on. */
+    todayPriceable: opts.currentSession != null && covered.includes(opts.currentSession),
+    todayShortfall: Number.isFinite(Number(todayShortfall)) ? Number(todayShortfall) : null,
     reason: notes.length === 0 ? null : notes.join('; '),
   };
 }
@@ -774,6 +800,39 @@ function positionMismatch(input) {
            + `(orders say ${engineQty}, it reports ${brokerQty}) — `
            + (i.historyTruncated ? 'the visible history is cut short' : 'a fill may be missing'),
   };
+}
+
+/**
+ * The fill TVCM thinks is missing, worked out on the path where it REFUSED to price
+ * (TVCM-65).
+ *
+ * The solve itself is `corrections.suggestMissingFill` and it has always existed — but it
+ * ran after the anchor succeeded, so on the one day it was most needed it was never
+ * reached. On 2026-12-07 Jim's menu bar was blank from the open: AMP had not reported one
+ * Buy 5, today's rows came out five short of a broker saying flat, no anchor could be
+ * found anywhere, and the read was refused. The solve, had anything called it, returned
+ * `Buy 5 @ 7219.75` and brought the day to AMP's own figure to the cent.
+ *
+ * So the refusal carries the fix now. The solver is injected rather than required,
+ * because `corrections.js` already requires this file and the cycle is not worth it.
+ * Returns null whenever there is nothing honest to offer, and never throws: a solver that
+ * blows up must leave the refusal standing, not take the whole read down.
+ */
+function suggestOnFailure(anchored, fills, options) {
+  const o = options || {};
+  if (!anchored || anchored.anchored) return null;
+  if (!Number.isFinite(Number(anchored.todayShortfall)) || Number(anchored.todayShortfall) === 0) return null;
+  if (typeof o.suggest !== 'function') return null;
+  try {
+    const today = (fills || []).filter(f => f && f.sessionDate === o.currentSession);
+    if (today.length === 0) return null;
+    const s = o.suggest({ fills: today, brokerQty: o.brokerQty, brokerGross: o.brokerGross });
+    if (!s) return null;
+    const text = typeof o.describe === 'function' ? o.describe(s) : null;
+    return text ? { ...s, text } : s;
+  } catch (_e) {
+    return null;
+  }
 }
 
 /**
@@ -939,7 +998,7 @@ module.exports = {
   positionMismatch, POSITION_GRACE_MS,
   brokerSessionGross,
   prevDayBalanceFrom,
-  TRUNCATED_CODE, OUT_OF_WINDOW_REASON, anchorFills, signedQty, sessionsOf,
+  TRUNCATED_CODE, OUT_OF_WINDOW_REASON, anchorFills, suggestOnFailure, signedQty, sessionsOf,
   chicagoStamp, chicagoStampFromIso, sessionDateForEpoch, decodeSide,
   executionsToFills, ordersToFills, fillsFromPayload,
   analyseExecutions, analyseFeed, liveFeedExpression,

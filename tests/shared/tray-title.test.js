@@ -974,3 +974,46 @@ test('the tooltip still names the real reason an unreadable account cannot be re
   assert.match(tip, /2026-11-24 is not priced/, 'the menu bar is short; the tooltip is not');
   assert.ok(!/Switch TradingView|switch TradingView/.test(tip));
 });
+
+// ── TVCM-65: when a correction would fix it, say that, not "retrying" ───
+//
+// 2026-12-07: the account gate was shut all morning because today's rows were five
+// contracts short of the broker. TVCM could already work out the exact missing fill —
+// Buy 5 @ 7219.75 — but the menu bar said "Can't read TradingView — retrying", which is
+// an instruction to wait for something that was never going to happen on its own.
+
+const SUGGESTION = {
+  side: 'Buy', qty: 5, price: 7219.75, needsPrice: false,
+  windowFrom: '2026-12-07 10:30:07', windowTo: '2026-12-07 11:27:32',
+  text: 'A fill is missing from TradingView’s records — suggested: Buy 5 @ 7219.75 between 10:30 and 11:27.',
+};
+
+test('a gate shut by a missing fill asks Jim to fix it, not to wait', () => {
+  const title = tt.trayTitle(NO_SESSION, shutOpts({
+    gateState: 'unreadable', feedBrokerId: 'amp', switchHint: null,
+    feedReason: "2026-12-07 cannot be priced: its fills disagree with the broker by 5 contracts",
+    feedSuggestion: SUGGESTION,
+  }));
+  assert.match(title, /Fill missing/i, `got ${JSON.stringify(title)}`);
+  assert.ok(!/retrying/.test(title), 'waiting is not the action — there is one to take');
+  assert.ok(!/Switch TV/.test(title));
+  assert.match(title, /⚠/);
+  assert.ok(!/\$/.test(title), 'and still no figure');
+});
+
+test('the tooltip carries the whole suggestion, price and window included', () => {
+  const tip = tt.trayTooltip(NO_SESSION, shutOpts({
+    gateState: 'unreadable', feedBrokerId: 'amp', switchHint: null,
+    feedReason: "2026-12-07 cannot be priced: its fills disagree with the broker by 5 contracts",
+    feedSuggestion: SUGGESTION,
+  }));
+  assert.match(tip, /Buy 5 @ 7219\.75/);
+  assert.match(tip, /10:30/);
+});
+
+test('with no suggestion to offer the wording is unchanged', () => {
+  const title = tt.trayTitle(NO_SESSION, shutOpts({
+    gateState: 'unreadable', feedBrokerId: 'amp', switchHint: null, feedSuggestion: null,
+  }));
+  assert.match(title, /Can't read TradingView — retrying/);
+});

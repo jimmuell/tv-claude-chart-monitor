@@ -58,6 +58,15 @@ const DEFAULT_STALE_MINUTES = 30;
  */
 const UNREADABLE_INSTRUCTION = "Can't read TradingView — retrying";
 
+/** The missing fill TVCM worked out, as one tooltip line Jim can act on. */
+function suggestionLine(s) {
+  if (!s || typeof s !== 'object') return null;
+  if (typeof s.text === 'string' && s.text.trim() !== '') return s.text;
+  const price = s.needsPrice || s.price == null ? '' : ` @ ${s.price}`;
+  return `A fill is missing from TradingView's records — suggested: ${s.side} ${s.qty}${price}. ` +
+         'Accept it in the Order History & P&L window to price today.';
+}
+
 /**
  * macOS tray titles render ANSI colour escapes (Electron documents setTitle as
  * "Support ANSI colors"), which is how a gain reads green and a loss red without
@@ -191,6 +200,10 @@ function gateInstruction(opts) {
   if (o.gateState === 'absent')   return `Connect ${want}`;
   if (o.gateState === 'unknown')  return 'Unknown broker';
   if (o.gateState === 'mismatch') return `Switch TV to ${want}`;
+  // TVCM-65. When the gate is shut because today's fills are short of the broker, TVCM
+  // already knows which fill is missing and Jim can accept it in the panel. Telling him
+  // to wait would be telling him to wait for something that never happens on its own.
+  if (o.feedSuggestion) return 'Fill missing — fix in panel';
   // TVCM-64. Everything else is a read TVCM could not make sense of, and the DEFAULT
   // used to be the switch instruction. On 2026-12-07 Jim's chart was on AMP Live, flat,
   // answering — 103 orders, 500 of 650 history rows — and the feed still hard-failed
@@ -317,6 +330,8 @@ function trayTooltip(state, options) {
       head + 'No account is being read',
       opts.feedReason || 'TradingView is not on the account TVCM is set to read',
       opts.switchHint || null,
+      // TVCM-65: the menu bar has room for four words; the fix itself goes here.
+      opts.feedSuggestion ? suggestionLine(opts.feedSuggestion) : null,
       'No figure is shown because none would be this account\u2019s.',
     ].filter(Boolean).join('\n');
   }

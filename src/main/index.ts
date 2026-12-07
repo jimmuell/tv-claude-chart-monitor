@@ -921,6 +921,8 @@ type TrayTitleOpts = {
   accountGateShut?: boolean;
   gateState?: string | null;
   feedBrokerId?: string | null;
+  /** TVCM-65: the missing fill TVCM solved, so a shut gate can name the fix. */
+  feedSuggestion?: unknown;
 };
 const { trayTitleColoured, trayTooltip } = sharedModule('tray-title.js') as {
   trayTitleColoured: (s: OrderImportState | null, o?: TrayTitleOpts) => string;
@@ -1236,6 +1238,9 @@ function refreshTrayTitle(): void {
     accountGateShut: (merged as any).accountGateShut === true,
     gateState:       (merged as any).gateState ?? null,
     feedBrokerId:    (merged as any).feedBrokerId ?? null,
+    // TVCM-65: when the gate is shut because today's fills are short of the broker, the
+    // menu bar names the fix rather than telling Jim to wait for one that never comes.
+    feedSuggestion:  liveFeed?.getState().suggestion ?? null,
   };
   try {
     // monospacedDigit stops the title's width jittering as the number changes.

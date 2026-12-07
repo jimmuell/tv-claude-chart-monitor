@@ -312,7 +312,21 @@ export class LiveFeedReader {
           currentSession:   currentSessionDate(new Date(at)),
         });
         if (!anchored.anchored) {
-          return this.hardFail(at, payload, 'unreadable', liveFeed.TRUNCATED_CODE, anchored.reason);
+          // TVCM-65. The refusal used to end here, which is why Jim spent a morning with
+          // a blank menu bar: when today's rows are short of the broker's position, TVCM
+          // can already work out the exact fill AMP failed to report — on 2026-12-07 it
+          // was Buy 5 @ 7219.75, and with it the day came to the broker's own figure to
+          // the cent. That solve lived AFTER this line, so it was never reached. It is
+          // offered now, so the menu bar can name the fix instead of saying "retrying".
+          const unpriced = liveFeed.suggestOnFailure(anchored, feed.fills, {
+            currentSession: currentSessionDate(new Date(at)),
+            brokerQty: liveFeed.sumPositionQty(payload.positions),
+            brokerGross: this.brokerGross(payload),
+            suggest: corrections.suggestMissingFill,
+            describe: corrections.suggestionText,
+          });
+          return this.hardFail(at, payload, 'unreadable', liveFeed.TRUNCATED_CODE,
+                               anchored.reason, unpriced);
         }
         // Jim's accepted corrections are part of every calculation from here on.
         corrected = corrections.analyseWithCorrections(anchored.fills, this.corrections(), {
@@ -500,13 +514,16 @@ export class LiveFeedReader {
   }
 
   /** A fault in the data itself: drop the held session, because it cannot be trusted. */
-  private hardFail(at: number, payload: any, state: LiveFeedGate, code: string, message: string): LiveFeedState {
+  private hardFail(at: number, payload: any, state: LiveFeedGate, code: string, message: string,
+                   suggestion?: unknown): LiveFeedState {
     this.state = {
       ...emptyLiveFeedState(this.mode),
       brokerId: payload?.brokerId ?? null,
       account:  payload?.account ?? null,
       state, reason: message, switchHint: null,
       currentSession: currentSessionDate(new Date(at)),
+      // TVCM-65: a refusal that carries the fix is worth far more than one that does not.
+      suggestion: (suggestion ?? null) as LiveFeedState['suggestion'],
       lastAttemptAt: at, errorCode: code, errorMessage: message, warn: true,
     };
     this.clearHeld();
