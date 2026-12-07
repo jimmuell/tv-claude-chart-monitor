@@ -637,6 +637,9 @@ export interface LiveFeedState {
   suggestion:        MissingFillSuggestion | null;
   /** Ids of the corrections included in this reading's numbers. */
   appliedCorrections: string[];
+  /** TVCM-66: corrections the rules refused, so the Add button can say which rule. */
+  correctionsWithheld?:   string[];
+  correctionsSuperseded?: string[];
   /** Whether the feed's arithmetic agrees with the broker's, and why not. */
   crossCheck:        { state: 'ok' | 'disagree' | 'blind' | 'unavailable'; code: string | null; delta: number | null; message: string | null } | null;
   /** Epoch ms of the last SUCCESSFUL read. */

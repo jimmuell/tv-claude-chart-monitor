@@ -40,7 +40,9 @@ contextBridge.exposeInMainWorld('pnlApi', {
   /** What TVCM believes is missing, if anything. Offered only — never applied. */
   getSuggestion: (): Promise<MissingFillSuggestion | null> => ipcRenderer.invoke(IPC.CORRECTION_SUGGESTION),
   /** Records a missing fill. Only ever called from Jim's own click. */
-  addCorrection: (c: unknown): Promise<Correction | null> => ipcRenderer.invoke(IPC.CORRECTION_ADD, c),
+  // TVCM-66: Add answers with what actually happened, not just the stored row.
+  addCorrection: (c: unknown): Promise<{ correction: Correction | null;
+    outcome: { ok: boolean; reason: string | null } }> => ipcRenderer.invoke(IPC.CORRECTION_ADD, c),
   /** Removes one, which restores the numbers exactly as they were. */
   removeCorrection: (id: string): Promise<void> => ipcRenderer.invoke(IPC.CORRECTION_REMOVE, id),
   /** Fires whenever a new export is imported, so the window refreshes itself. */

@@ -341,11 +341,15 @@ const RangeSummary: React.FC<{ combined: any; label: string; dayWord?: string; n
 /** The missing-fill banner. It proposes; only Jim's click records anything. */
 const MissingFillBanner: React.FC<{
   suggestion: any; onAdd: () => void; onDismiss: () => void;
-}> = ({ suggestion, onAdd, onDismiss }) => (
+  /** TVCM-66: what the last press actually did. Null until Add has been pressed. */
+  addError?: string | null; busy?: boolean;
+}> = ({ suggestion, onAdd, onDismiss, addError, busy }) => (
   <div className="missing-banner">
     <span className="missing-text">{suggestion.text}</span>
+    {addError && <span className="missing-error">{addError}</span>}
     <span className="missing-actions">
-      {!suggestion.needsPrice && <button className="btn-add" onClick={onAdd}>Add</button>}
+      {!suggestion.needsPrice &&
+        <button className="btn-add" onClick={onAdd} disabled={busy}>{busy ? 'Adding…' : 'Add'}</button>}
       <button className="btn-link" onClick={onDismiss}>Dismiss</button>
     </span>
   </div>
@@ -516,6 +520,9 @@ export function App() {
   // TVCM can only ever suggest. Nothing is recorded without Jim pressing Add.
   const [suggestion, setSuggestion] = useState<any>(null);
   const [dismissed, setDismissed] = useState(false);
+  /** TVCM-66: why the last Add did not take, so the button can never be silent. */
+  const [addError, setAddError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const [corrections, setCorrections] = useState<any[]>([]);
 
   const refreshCorrections = useCallback(async () => {
@@ -530,18 +537,36 @@ export function App() {
     return () => off();
   }, [refreshCorrections]);
 
-  /** Records the suggested fill. The only path by which a correction is ever created. */
+  /**
+   * Records the suggested fill. The only path by which a correction is ever created.
+   *
+   * TVCM-66: it reports what happened. It used to fire and forget, so on 2026-12-07 the
+   * correction was written, nothing applied it, and the banner was unchanged — "Add does
+   * nothing", which is exactly what it looked like.
+   */
   const addSuggested = useCallback(async () => {
-    if (!suggestion || suggestion.needsPrice) return;
-    await window.pnlApi.addCorrection({
-      side: suggestion.side, qty: suggestion.qty, price: suggestion.price,
-      fillTime: suggestion.windowFrom, source: 'inferred from balance',
-      windowFrom: suggestion.windowFrom, windowTo: suggestion.windowTo,
-      reason: 'closed by the broker but absent from TradingView’s records',
-    });
-    setDismissed(false);
-    await refreshCorrections();
-  }, [suggestion, refreshCorrections]);
+    if (!suggestion || suggestion.needsPrice || adding) return;
+    setAdding(true);
+    setAddError(null);
+    try {
+      const res = await window.pnlApi.addCorrection({
+        side: suggestion.side, qty: suggestion.qty, price: suggestion.price,
+        fillTime: suggestion.windowFrom, source: 'inferred from balance',
+        windowFrom: suggestion.windowFrom, windowTo: suggestion.windowTo,
+        reason: 'closed by the broker but absent from TradingView’s records',
+      });
+      const outcome = res && (res as any).outcome;
+      if (outcome && outcome.ok === false) setAddError(outcome.reason || 'It was not added.');
+      else setDismissed(false);
+    } catch {
+      setAddError('TVCM could not reach the feed to record that fill.');
+    } finally {
+      setAdding(false);
+      await refreshCorrections();
+      // The day it belongs to is the one worth looking at once it lands.
+      await refreshSessions(suggestion.sessionDate || undefined);
+    }
+  }, [suggestion, adding, refreshCorrections, refreshSessions]);
 
   /**
    * Empties the paper journal, after a confirm. The confirm is not ceremony: the journal
@@ -632,7 +657,8 @@ export function App() {
       </header>
 
       {suggestion && !dismissed && (
-        <MissingFillBanner suggestion={suggestion} onAdd={() => { void addSuggested(); }}
+        <MissingFillBanner suggestion={suggestion} addError={addError} busy={adding}
+                           onAdd={() => { void addSuggested(); }}
                            onDismiss={() => setDismissed(true)} />
       )}
 

@@ -948,9 +948,11 @@ function openingBalance(currentSession: string | null): number | null {
     settings.openingBalanceOverride ?? null, settings.prevDayBalance ?? null).balance;
 }
 
-const { mergePnl, mergedToImportState } = sharedModule('pnl-merge.js') as {
+const { mergePnl, mergedToImportState, withTodayRow } = sharedModule('pnl-merge.js') as {
   mergePnl: (i: Record<string, unknown>) => import('../shared/types').MergedPnlState;
   mergedToImportState: (m: unknown, c: unknown, f: unknown) => OrderImportState;
+  withTodayRow: (list: import('../shared/types').SessionListItem[], today: string | null,
+                 note: string | null) => import('../shared/types').SessionListItem[];
 };
 
 const aiGate = sharedModule('ai-gate.js') as {
@@ -974,6 +976,7 @@ const aiGate = sharedModule('ai-gate.js') as {
 const correctionsLib = sharedModule('corrections.js') as {
   reviewCorrection: (c: unknown, ctx: Record<string, unknown>) => { id: string; needsReview: boolean; problems: string[] };
   reviewText: (r: unknown) => string | null;
+  correctionOutcome: (state: unknown, made: unknown) => { ok: boolean; reason: string | null };
 };
 
 /**
@@ -1154,10 +1157,15 @@ function sessionList(): import('../shared/types').SessionListItem[] {
   // 11-19 to 11-25 internally and every one of them was discarded here (TVCM-48 §2.1).
   const pastDays = ledgerStore?.dayList('live', orderImport?.listSessions() ?? [])
     ?? orderImport?.listSessions() ?? [];
-  const today = currentMergedState().currentSession;
+  const merged = currentMergedState();
+  const today = merged.currentSession;
   const havePast = pastDays.some(s => s.sessionDate === today);
   const feedToday = feedList.find(s => s.sessionDate === today);
-  return (!havePast && feedToday) ? [feedToday, ...pastDays] : pastDays;
+  const list = (!havePast && feedToday) ? [feedToday, ...pastDays] : pastDays;
+  // TVCM-66: the window picks list[0], so a today nothing can price must still be in it.
+  // Jim was shown 2026-11-30 — a fortnight old, badged "no file" — because the feed had
+  // refused the account and no source held today at all.
+  return withTodayRow(list, today, liveFeed?.getState().reason ?? merged.feedReason ?? null);
 }
 
 /** One session's detail, from whichever source actually holds that session. */
@@ -1706,12 +1714,17 @@ app.on('ready', () => {
   });
   ipcMain.handle(IPC.CORRECTION_LIST, () => correctionsWithReview());
   ipcMain.handle(IPC.CORRECTION_SUGGESTION, () => liveFeed?.getState().suggestion ?? null);
-  ipcMain.handle(IPC.CORRECTION_ADD, (_e, input: unknown) => {
+  // TVCM-66: Add answers. It used to write the correction, kick off a re-read and hand
+  // back the stored row — so when nothing applied it, the window had no way to know and
+  // the banner sat there unchanged. The re-read is now awaited and its result judged, so
+  // the button can say "added", or which rule refused it.
+  ipcMain.handle(IPC.CORRECTION_ADD, async (_e, input: unknown) => {
     const made = correctionsStore?.add(paperMode() ? 'paper' : 'live', input) ?? null;
     orderImport?.reapplyCorrections();
-    void liveFeed?.readOnce().then(() => publishPnl());
+    let state: unknown = null;
+    try { state = await liveFeed?.readOnce(); } catch { /* judged as "not taken up" below */ }
     publishPnl();
-    return made;
+    return { correction: made, outcome: correctionsLib.correctionOutcome(state, made) };
   });
   ipcMain.handle(IPC.CORRECTION_REMOVE, (_e, id: string) => {
     correctionsStore?.remove(paperMode() ? 'paper' : 'live', id);

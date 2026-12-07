@@ -270,4 +270,31 @@ function mergedToImportState(merged, csv, feed) {
   };
 }
 
-module.exports = { mergePnl, feedUsable, mergedToImportState, DISAGREE_TOLERANCE, DEFAULT_STALE_MINUTES };
+/**
+ * Today, at the head of the session list, even when nothing can price it (TVCM-66).
+ *
+ * The list is built from the sources that HAVE a day — the daily ledger, the export, the
+ * feed — and on 2026-12-07 none of them had today, because the feed had refused the whole
+ * account. The window picks `list[0]`, so Jim was looking at **2026-11-30**: a day a
+ * fortnight old, carrying "no file" and a truncation badge, with nothing on screen to say
+ * it was not today.
+ *
+ * The stand-in carries nulls, never zeros. A fake flat day and a real flat day look
+ * identical and only one of them is safe to act on.
+ */
+function withTodayRow(sessions, today, note) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  if (!today) return list;
+  if (list.some(s => s && s.sessionDate === today)) return sessions;
+  return [{
+    sessionDate: today,
+    netPnl: null, grossPnl: null, fees: null,
+    contractSides: null, tradeCount: null, openPositionAtEnd: null,
+    ledgerStatus: 'not-priced',
+    ledgerNote: note || null,
+    ledgerSource: 'live feed',
+  }, ...list];
+}
+
+module.exports = { mergePnl, feedUsable, mergedToImportState, withTodayRow, DISAGREE_TOLERANCE, DEFAULT_STALE_MINUTES };
+

@@ -271,6 +271,14 @@ body {
 
 .missing-actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 
+/* TVCM-66: what the last Add did. Red against the banner's amber so a refusal cannot be
+   mistaken for part of the suggestion. */
+.missing-error {
+  flex: 1 1 auto;
+  color: var(--bearish, #ef5350);
+  font-weight: 600;
+}
+
 .btn-add {
   background: var(--accent);
   border: none;

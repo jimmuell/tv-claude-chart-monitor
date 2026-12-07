@@ -423,6 +423,44 @@ function suggestionText(s) {
        + `${s.side} ${s.qty} @ ${s.price.toFixed(2)}${when}.`;
 }
 
+/**
+ * What pressing Add actually did, in words (TVCM-66).
+ *
+ * For half an hour on 2026-12-07 it did nothing visible: the correction was written, the
+ * ordering meant nothing applied it, and the banner looked exactly as it had before the
+ * press. A button that writes to a live-money ledger must answer every time — and when a
+ * rule refuses the correction it must say which rule, because the three refusals need
+ * three different actions from Jim.
+ *
+ * `state` is the feed's reading taken straight after the write.
+ */
+function correctionOutcome(state, made) {
+  const st = state || {};
+  const ok = (list, id) => Array.isArray(list) && list.indexOf(id) >= 0;
+  if (!made || !made.id) {
+    return { ok: false, reason: 'TVCM could not record that fill. Nothing was changed.' };
+  }
+  if (ok(st.correctionsWithheld, made.id)) {
+    return { ok: false, reason: `Not added: TVCM has no rows for ${made.sessionDate}, `
+      + 'so adding it would invent a session rather than correct one.' };
+  }
+  if (ok(st.correctionsSuperseded, made.id)) {
+    return { ok: false, reason: 'Not added: TradingView has since reported that fill itself, '
+      + 'so counting it again would double the trade.' };
+  }
+  if (!ok(st.appliedCorrections, made.id)) {
+    return { ok: false, reason: st.reason
+      ? `Added, but the day still cannot be priced — ${st.reason}`
+      : 'Added, but the feed has not taken it up yet.' };
+  }
+  if (st.available === false) {
+    return { ok: false, reason: st.reason
+      ? `Added, but the day still cannot be priced — ${st.reason}`
+      : 'Added, but the day still cannot be priced.' };
+  }
+  return { ok: true, reason: null };
+}
+
 module.exports = {
   SOURCES, STATUSES, MATCH_PRICE_TOLERANCE, MATCH_TIME_TOLERANCE_MS, NO_DAY_CODE,
   REVIEW_CODE, MES_TICK,
@@ -433,5 +471,5 @@ module.exports = {
   sessionDateForStamp, chicagoStamp,
   makeCorrection, correctionToFill, fillSupersedes,
   applyCorrections, analyseWithCorrections, removeCorrection,
-  suggestMissingFill, suggestionText,
+  suggestMissingFill, suggestionText, correctionOutcome,
 };

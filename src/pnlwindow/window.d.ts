@@ -15,7 +15,8 @@ declare global {
     startPaperJournalFresh(): Promise<boolean>;
       listCorrections(): Promise<Correction[]>;
       getSuggestion(): Promise<MissingFillSuggestion | null>;
-      addCorrection(c: unknown): Promise<Correction | null>;
+      addCorrection(c: unknown): Promise<{ correction: Correction | null;
+        outcome: { ok: boolean; reason: string | null } }>;
       removeCorrection(id: string): Promise<void>;
       close(): Promise<void>;
     };
