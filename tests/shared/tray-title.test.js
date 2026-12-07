@@ -912,3 +912,65 @@ test('with the gate open nothing above applies', () => {
   assert.strictEqual(tt.trayTitle(normal, opts), '+$50.00');
   assert.ok(!/Switch TV/.test(tt.trayTooltip(normal, opts)));
 });
+
+// ── TVCM-64: "switch" is advice for ONE fault, not the default ──────────
+//
+// Jim, 2026-12-07 10:58 CT: "right now TradingView IS connected to AMP Live (flat), yet
+// the menu bar says ⚠ Switch TV to AMP Live."
+//
+// It was. `_brokerId` read `amp`, the account answered, 103 orders and 500 of 650 history
+// rows came back — and the feed still hard-failed, with TVCM-LF-TRUNCATED: the history is
+// capped, so the lot queue could not reach back to a day that starts flat and 2026-11-24
+// could not be priced. That shuts the account gate with state **'unreadable'**.
+//
+// `gateInstruction` knew 'absent' and 'unknown' and sent everything else to
+// `Switch TV to <mode>`. So a read TVCM could not make sense of came out as an
+// instruction to change a broker that was already right — the one action guaranteed not
+// to help, and one that would have cost him the live connection mid-session.
+//
+// The default is now the safe one: only a real broker MISMATCH may ask him to switch.
+
+test('an unreadable account never tells Jim to switch a broker that is already right', () => {
+  const title = tt.trayTitle(NO_SESSION, shutOpts({
+    gateState: 'unreadable', feedBrokerId: 'amp',
+    feedReason: "2026-11-24 is not priced — out of TradingView's window",
+    switchHint: null }));
+  assert.ok(!/Switch TV/.test(title), `got ${JSON.stringify(title)}`);
+  assert.match(title, /Can't read TradingView — retrying/);
+  assert.match(title, /⚠/, 'it is still a warning — the number is not being refreshed');
+  assert.ok(!/\$/.test(title), 'and still no figure from another day');
+});
+
+test('the same words whichever mode TVCM is in — the broker is not the problem', () => {
+  const title = tt.trayTitle(NO_SESSION, shutOpts({
+    gateState: 'unreadable', paperMode: true, feedBrokerId: 'paper', switchHint: null }));
+  assert.match(title, /Can't read TradingView — retrying/);
+  assert.ok(!/Switch TV|Connect/.test(title));
+  assert.match(title, /PAPER/, 'the mode TVCM is in is still on the face of it');
+});
+
+test('a state nobody has written words for is treated as unreadable, not as a mismatch', () => {
+  for (const state of ['replay', 'something-new', null, undefined, '']) {
+    const title = tt.trayTitle(NO_SESSION, shutOpts({ gateState: state, feedBrokerId: 'amp' }));
+    assert.ok(!/Switch TV/.test(title),
+      `state ${JSON.stringify(state)} must not ask for a broker change: ${title}`);
+    assert.match(title, /Can't read TradingView — retrying/);
+  }
+});
+
+test('a real mismatch still says switch — that advice was never wrong', () => {
+  assert.match(tt.trayTitle(NO_SESSION, shutOpts({ gateState: 'mismatch' })), /Switch TV to AMP Live/);
+  assert.match(tt.trayTitle(NO_SESSION, shutOpts({ gateState: 'absent', feedBrokerId: null })),
+    /Connect AMP Live/);
+  assert.match(tt.trayTitle(NO_SESSION, shutOpts({ gateState: 'unknown', feedBrokerId: 'weird' })),
+    /Unknown broker/);
+});
+
+test('the tooltip still names the real reason an unreadable account cannot be read', () => {
+  const tip = tt.trayTooltip(NO_SESSION, shutOpts({
+    gateState: 'unreadable', feedBrokerId: 'amp',
+    feedReason: "2026-11-24 is not priced — out of TradingView's window",
+    switchHint: null }));
+  assert.match(tip, /2026-11-24 is not priced/, 'the menu bar is short; the tooltip is not');
+  assert.ok(!/Switch TradingView|switch TradingView/.test(tip));
+});

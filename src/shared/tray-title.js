@@ -52,6 +52,13 @@ const PAPER_PREFIX = 'PAPER ';
 const DEFAULT_STALE_MINUTES = 30;
 
 /**
+ * What the menu bar says when the account gate is shut for any reason OTHER than the
+ * broker being the wrong one. It names no action, because there is none for Jim to take
+ * — TVCM re-reads every five seconds and the tooltip carries the real reason.
+ */
+const UNREADABLE_INSTRUCTION = "Can't read TradingView — retrying";
+
+/**
  * macOS tray titles render ANSI colour escapes (Electron documents setTitle as
  * "Support ANSI colors"), which is how a gain reads green and a loss red without
  * drawing an image.
@@ -181,9 +188,18 @@ function connectionNote(opts) {
 function gateInstruction(opts) {
   const o = opts || {};
   const want = o.paperMode ? 'Paper' : 'AMP Live';
-  if (o.gateState === 'absent')  return `Connect ${want}`;
-  if (o.gateState === 'unknown') return 'Unknown broker';
-  return `Switch TV to ${want}`;
+  if (o.gateState === 'absent')   return `Connect ${want}`;
+  if (o.gateState === 'unknown')  return 'Unknown broker';
+  if (o.gateState === 'mismatch') return `Switch TV to ${want}`;
+  // TVCM-64. Everything else is a read TVCM could not make sense of, and the DEFAULT
+  // used to be the switch instruction. On 2026-12-07 Jim's chart was on AMP Live, flat,
+  // answering — 103 orders, 500 of 650 history rows — and the feed still hard-failed
+  // with TVCM-LF-TRUNCATED, because the capped history could not reach back to a day
+  // that starts flat. State 'unreadable'; menu bar "⚠ Switch TV to AMP Live". The one
+  // action it asked for was the one guaranteed not to help, and following it would have
+  // cost him the live connection mid-session. The reason belongs in the tooltip; the
+  // menu bar says what is true of every such state — TVCM is still trying.
+  return UNREADABLE_INSTRUCTION;
 }
 
 /** The labels that go in front of the number: profile first, then account. */
