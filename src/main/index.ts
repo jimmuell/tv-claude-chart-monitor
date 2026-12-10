@@ -302,8 +302,18 @@ function attachRendererWatchdogs(win: BrowserWindow): void {
   });
 
   // Vite not up yet in dev, or a missing bundle when packaged.
-  wc.on('did-fail-load', (_e, code, desc, url) => {
+  //
+  // TVCM-67: it used to log and stop, which left the window painted in its background
+  // colour and nothing else — a dark rectangle with no explanation and nothing in any log
+  // a user reads. A subframe failing is not the panel failing, so only the main frame
+  // paints the message.
+  wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     console.error(`[TVCM-UI-LOADFAIL] ${code} ${desc} url=${url}`);
+    if (isMainFrame === false) return;
+    // -3 is ERR_ABORTED, which is what a superseded navigation reports; it is not a fault.
+    if (code === -3) return;
+    const html = panelLoadFailureHtml(code, desc, url, { packaged: app.isPackaged });
+    void wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   });
 
   // Distinguishes a reload from first paint, which matters when reading the log
@@ -327,8 +337,10 @@ function toggleWindow(): void {
       positionNearTray(mainWindow);
       firstShow = false;
     }
-    // showInactive — appear on the current Space without stealing focus
-    mainWindow.showInactive();
+    // TVCM-67: re-asserts the Space pinning, then shows without stealing focus. Set once
+    // at creation it went stale over three days of Spaces coming and going, and the panel
+    // was ordered onto a desktop Jim was not on.
+    showOnCurrentSpace(mainWindow);
     // A failure recorded before the panel existed still has to be seen.
     for (const f of pendingStartupFailures) {
       mainWindow.webContents.send(IPC.ANALYZE_STATUS, 'error', startupFailureText(f));
@@ -350,7 +362,7 @@ function showPanelForManualRun(): void {
   if (!mainWindow) return;
   if (!mainWindow.isVisible() || mainWindow.isMinimized()) {
     if (firstShow) { positionNearTray(mainWindow); firstShow = false; }
-    mainWindow.showInactive();
+    showOnCurrentSpace(mainWindow);
     for (const f of pendingStartupFailures) {
       mainWindow.webContents.send(IPC.ANALYZE_STATUS, 'error', startupFailureText(f));
     }
@@ -1263,6 +1275,14 @@ const { raiseToFront } = sharedModule('raise-to-front.js') as {
   raiseToFront: (win: BrowserWindow, activateApp: () => void) => void;
 };
 
+// TVCM-67: showing the panel on the Space Jim is on, and saying so when its page will not
+// load. Pure, so the call order and the words are both under test.
+const { showOnCurrentSpace, panelLoadFailureHtml } = sharedModule('show-panel.js') as {
+  showOnCurrentSpace: (win: BrowserWindow | null) => void;
+  panelLoadFailureHtml: (code: unknown, description: unknown, url: unknown,
+                         options?: { packaged?: boolean }) => string;
+};
+
 /** Brings a window in front of every other app, however TVCM is placed at the time. */
 function bringToFront(win: BrowserWindow): void {
   raiseToFront(win, () => app.focus({ steal: true }));
@@ -1414,8 +1434,11 @@ app.on('ready', () => {
   });
 
   mainWindow.setAlwaysOnTop(state.alwaysOnTop, 'floating');
-  // Appear on whichever Space the user is on — no Desktop switching
-  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+  // Appear on whichever Space the user is on — no Desktop switching. TVCM-67: allowed
+  // over a full-screen app too, because Jim works inside a full-screen remote-desktop
+  // session and a panel that may not be drawn there is a panel he never sees. Re-asserted
+  // on every show by showOnCurrentSpace(); this line is only the starting state.
+  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
 
   // Load content in background (equivalent to menubar's preloadWindow: true)
   if (app.isPackaged) {
