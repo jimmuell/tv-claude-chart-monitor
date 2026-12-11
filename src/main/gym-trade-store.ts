@@ -91,6 +91,33 @@ const CREATE_GYM_TRADE_CANDLES = `
 const CANDLE_COLUMNS = ['trade_key', 'timeframe', 'expected_timeframe', 'first_bar_time',
   'last_bar_time', 'bar_count', 'partial', 'partial_reason', 'bars_json'];
 
+/**
+ * What TVCM was saying when the trade was entered (GYM-CONTEXT-SNAP). `trade_key` is the
+ * PRIMARY KEY, so one row per trade and writing it twice is a no-op.
+ */
+const CREATE_GYM_TRADE_CONTEXT = `
+  CREATE TABLE IF NOT EXISTS gym_trade_context (
+    trade_key          TEXT    PRIMARY KEY,
+    entry_time_of_day  TEXT,
+    minutes_since_open INTEGER,
+    ai_verdict         TEXT,
+    ai_direction       TEXT,
+    ai_confidence      REAL,
+    ai_structure       TEXT,
+    ai_at              INTEGER,
+    ai_age_minutes     INTEGER,
+    patterns_json      TEXT    NOT NULL,
+    pattern_count      INTEGER NOT NULL DEFAULT 0,
+    notes              TEXT,
+    stored_at          INTEGER NOT NULL
+  );
+`;
+
+/** The context columns, in the order the INSERT binds them. */
+const CONTEXT_COLUMNS = ['trade_key', 'entry_time_of_day', 'minutes_since_open',
+  'ai_verdict', 'ai_direction', 'ai_confidence', 'ai_structure', 'ai_at', 'ai_age_minutes',
+  'patterns_json', 'pattern_count', 'notes'];
+
 export interface GymTradeRow {
   id: number;
   trade_key: string;
@@ -121,6 +148,7 @@ export class GymTradeStore {
     this.now = options?.now ?? (() => Date.now());
     this.db.exec(CREATE_GYM_TRADES);
     this.db.exec(CREATE_GYM_TRADE_CANDLES);
+    this.db.exec(CREATE_GYM_TRADE_CONTEXT);
     this.addExitColumns();
     this.clearEmptyCandleSnapshots();
   }
@@ -288,6 +316,42 @@ export class GymTradeStore {
              COALESCE(SUM(bar_count), 0) AS bars
       FROM gym_trade_candles
     `).get() as { snapshots: number; partial: number; wrongTimeframe: number; bars: number };
+  }
+
+  /** Closed trades with no context row yet, newest exit first. */
+  tradesWithoutContext(limit = 25): Array<{ trade_key: string; entry_time: string | null; exit_time: string | null }> {
+    return this.db.prepare(`
+      SELECT t.trade_key, t.entry_time, t.exit_time
+      FROM gym_trades t LEFT JOIN gym_trade_context c ON c.trade_key = t.trade_key
+      WHERE c.trade_key IS NULL AND t.entry_time IS NOT NULL
+      ORDER BY t.exit_time DESC LIMIT ?
+    `).all(limit) as Array<{ trade_key: string; entry_time: string | null; exit_time: string | null }>;
+  }
+
+  /** Stores one trade's entry context. Writing the same trade twice changes nothing. */
+  saveContext(row: Record<string, unknown>): number {
+    const stmt = this.db.prepare(
+      `INSERT OR IGNORE INTO gym_trade_context (${CONTEXT_COLUMNS.join(', ')}, stored_at) ` +
+      `VALUES (${CONTEXT_COLUMNS.map(c => '@' + c).join(', ')}, @stored_at)`);
+    return stmt.run({ ...row, stored_at: this.now() }).changes;
+  }
+
+  /** One trade's saved context, with the patterns parsed back out. Null when there is none. */
+  contextFor(tradeKey: string): Record<string, unknown> | null {
+    const row = this.db.prepare('SELECT * FROM gym_trade_context WHERE trade_key=?')
+      .get(tradeKey) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return { ...row, patterns: JSON.parse(String(row.patterns_json)) };
+  }
+
+  /** How many contexts exist, and how many of them actually found an AI read or a pattern. */
+  contextCounts(): { rows: number; withAi: number; withPatterns: number } {
+    return this.db.prepare(`
+      SELECT COUNT(*) AS rows,
+             SUM(CASE WHEN ai_verdict IS NOT NULL THEN 1 ELSE 0 END) AS withAi,
+             SUM(CASE WHEN pattern_count > 0 THEN 1 ELSE 0 END) AS withPatterns
+      FROM gym_trade_context
+    `).get() as { rows: number; withAi: number; withPatterns: number };
   }
 
   /** Closes the handle. Tests use it; the app holds one open for its lifetime. */

@@ -1276,6 +1276,47 @@ function recordClosedPaperTrades(): void {
  * pass, newest first, because the whole point is that this runs on a timer and a trade
  * that is not ready this minute will be ready in ten.
  */
+// GYM-CONTEXT-SNAP: what TVCM was saying at the entry. One rule — nothing from after it.
+const gymContext = sharedModule('gym-context.js') as {
+  aiReadBefore: (recs: unknown[], entryMs: number | null) => unknown;
+  patternsBefore: (hits: unknown[], entrySeconds: number | null, limit?: number) => unknown[];
+  contextRow: (tradeKey: string, input: unknown) => Record<string, unknown>;
+};
+
+/**
+ * Saves what TVCM was saying when each trade was entered (GYM-CONTEXT-SNAP).
+ *
+ * Reads only what is already stored — the recommendations table — and never triggers an
+ * analysis. Everything is filtered to strictly before the entry by `aiReadBefore`, so a
+ * call published a second later can never become context for a decision made without it.
+ */
+function snapshotTradeContext(): void {
+  if (!gymTrades) return;
+  try {
+    for (const t of gymTrades.tradesWithoutContext(25)) {
+      const entryMs = (gymCandles.stampToEpochSeconds(t.entry_time) ?? 0) * 1000;
+      // A generous window around the entry; the "strictly before" rule is applied in
+      // gym-context, not here, so it exists once.
+      const recs = entryMs > 0 && recStore
+        ? recStore.inRange(entryMs - 6 * 60 * 60 * 1000, entryMs, 50) as unknown[]
+        : [];
+      const row = gymContext.contextRow(t.trade_key, {
+        entryStamp: t.entry_time,
+        aiRead: entryMs > 0 ? gymContext.aiReadBefore(recs, entryMs) : null,
+        patterns: [],
+      });
+      if (gymTrades.saveContext(row) > 0 && row.ai_verdict) {
+        console.log(`[gym-context] ${t.entry_time} — AI said ${row.ai_verdict}` +
+          `${row.ai_direction ? ` ${row.ai_direction}` : ''}, ${row.ai_age_minutes}m old`);
+      }
+      return;   // one per pass, like the candles
+    }
+  } catch (err) {
+    // Context is a nicety; it must never stop the feed.
+    console.error('[gym-context] could not snapshot —', (err as Error).message);
+  }
+}
+
 const unreachableTrades = new Set<string>();
 /** How many unreachable trades have been reported, so the count logs on change only. */
 let unreachableSaid = 0;
@@ -1675,6 +1716,7 @@ app.on('ready', () => {
         // GYM-CANDLE-SNAP: the after-candles only exist ten bars later, so the snapshot
         // rides the feed's own tick rather than the moment of close.
         void snapshotTradeCandles();
+        snapshotTradeContext();
         return seen;
       },
       priceAll: (mode, opts)  => paperJournal!.priceAll(mode, opts),

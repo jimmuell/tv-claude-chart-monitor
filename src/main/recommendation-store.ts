@@ -255,6 +255,21 @@ export class RecommendationStore {
   }
 
   /** Calls still waiting on a verdict, oldest bar first. */
+  /**
+   * Calls stored in a time range, newest first (GYM-CONTEXT-SNAP).
+   *
+   * The range is a COARSE bound for the query's sake only — which call counts as "before
+   * the entry" is decided by `gym-context.js aiReadBefore`, so that rule lives in one
+   * place and cannot drift between SQL and JavaScript.
+   */
+  inRange(fromMs: number, toMs: number, limit = 50): RecommendationRow[] {
+    return this.db.prepare(`
+      SELECT * FROM recommendations
+      WHERE created_at >= ? AND created_at <= ?
+      ORDER BY created_at DESC LIMIT ?
+    `).all(fromMs, toMs, limit) as RecommendationRow[];
+  }
+
   getUngraded(limit = 200): RecommendationRow[] {
     return this.db.prepare(`
       SELECT * FROM recommendations

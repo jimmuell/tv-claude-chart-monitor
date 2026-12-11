@@ -481,3 +481,87 @@ test('empty snapshots left by an older build are cleared when the store opens', 
   assert.strictEqual(second.count(), 2, 'gym_trades is not affected');
   second.close();
 });
+
+// ── GYM-CONTEXT-SNAP: what TVCM was saying at the entry ────────────────
+
+const gxLib = require(path.join(__dirname, '../../src/shared/gym-context.js'));
+const msOf = (stamp) => Date.parse(stamp.replace(' ', 'T') + 'Z');
+
+test('a context row is stored once and never written twice', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  assert.strictEqual(store.tradesWithoutContext().length, 1);
+
+  const row = gxLib.contextRow(key, {
+    entryStamp: '2026-12-09 09:30:00',
+    aiRead: { verdict: 'valid_short', direction: 'short', confidence: 0.7,
+              structure: 'downtrend', atMs: msOf('2026-12-09 09:25:00'), ageMinutes: 5 },
+    patterns: [{ tag: 'hammer', title: 'Hammer', signal: 'bullish', endTime: 100 }],
+  });
+  assert.strictEqual(store.saveContext(row), 1);
+  assert.strictEqual(store.saveContext(row), 0, 'the second write must change nothing');
+  assert.strictEqual(store.tradesWithoutContext().length, 0);
+  store.close();
+});
+
+test('the context comes back out as it went in', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  store.saveContext(gxLib.contextRow(key, {
+    entryStamp: '2026-12-09 09:30:00',
+    aiRead: { verdict: 'valid_short', direction: 'short', confidence: 0.7,
+              structure: 'downtrend', atMs: msOf('2026-12-09 09:25:00'), ageMinutes: 5 },
+    patterns: [{ tag: 'hammer', title: 'Hammer', signal: 'bullish', endTime: 100 }],
+  }));
+  const got = store.contextFor(key);
+  assert.strictEqual(got.entry_time_of_day, '09:30:00');
+  assert.strictEqual(got.minutes_since_open, 60);
+  assert.strictEqual(got.ai_verdict, 'valid_short');
+  assert.strictEqual(got.ai_age_minutes, 5);
+  assert.strictEqual(got.pattern_count, 1);
+  assert.deepStrictEqual(got.patterns[0].tag, 'hammer');
+  assert.strictEqual(got.notes, null);
+  store.close();
+});
+
+test('a trade with no AI read stores nulls and a note, never an invented verdict', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  store.saveContext(gxLib.contextRow(key, { entryStamp: '2026-12-09 09:30:00', aiRead: null, patterns: [] }));
+  const got = store.contextFor(key);
+  assert.strictEqual(got.ai_verdict, null);
+  assert.strictEqual(got.ai_at, null);
+  assert.match(got.notes, /no AI read stored before this entry/);
+  assert.strictEqual(got.entry_time_of_day, '09:30:00', 'what was known is still stored');
+  const c = store.contextCounts();
+  assert.strictEqual(c.rows, 1);
+  assert.strictEqual(c.withAi, 0);
+  store.close();
+});
+
+test('contextCounts separates rows that found a read from rows that did not', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [
+    trade({ orderIds: ['a', 'b'] }),
+    trade({ orderIds: ['c', 'd'], closeTime: '2026-12-09 09:00:00' }),
+  ] }, 'acct');
+  const keys = store.all().map(r => r.trade_key);
+  store.saveContext(gxLib.contextRow(keys[0], {
+    entryStamp: '2026-12-09 09:30:00',
+    aiRead: { verdict: 'wait', direction: null, confidence: 0.3, structure: null,
+              atMs: msOf('2026-12-09 09:20:00'), ageMinutes: 10 },
+    patterns: [{ tag: 'hammer', endTime: 1 }] }));
+  store.saveContext(gxLib.contextRow(keys[1], { entryStamp: '2026-12-09 08:00:00' }));
+  const c = store.contextCounts();
+  assert.strictEqual(c.rows, 2);
+  assert.strictEqual(c.withAi, 1);
+  assert.strictEqual(c.withPatterns, 1);
+  store.close();
+});
