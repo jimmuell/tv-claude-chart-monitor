@@ -565,3 +565,66 @@ test('contextCounts separates rows that found a read from rows that did not', ()
   assert.strictEqual(c.withPatterns, 1);
   store.close();
 });
+
+// ── GYM-CONTEXT-MORE: patterns filled in later, never overwritten ──────
+
+test('null patterns and an empty list are stored as different things', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [
+    trade({ orderIds: ['a', 'b'] }),
+    trade({ orderIds: ['c', 'd'], closeTime: '2026-12-09 09:00:00' }),
+  ] }, 'acct');
+  const keys = store.all().map(r => r.trade_key);
+  store.saveContext(gxLib.contextRow(keys[0], { entryStamp: '2026-12-09 09:30:00', patterns: [] }));
+  store.saveContext(gxLib.contextRow(keys[1], { entryStamp: '2026-12-09 08:30:00', patterns: null }));
+
+  assert.deepStrictEqual(store.contextFor(keys[0]).patterns, [], 'looked, found none');
+  assert.strictEqual(store.contextFor(keys[1]).patterns, null, 'nobody looked');
+  const c = store.contextCounts();
+  assert.strictEqual(c.rows, 2);
+  assert.strictEqual(c.withPatterns, 0);
+  assert.strictEqual(c.lookedFoundNone, 1);
+  assert.strictEqual(c.neverLooked, 1);
+  store.close();
+});
+
+test('a row with no patterns yet can be filled in later', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['a', 'b'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  store.saveContext(gxLib.contextRow(key, { entryStamp: '2026-12-09 09:30:00', patterns: null }));
+  assert.strictEqual(store.contextsWithoutPatterns().length, 1);
+
+  const found = [{ tag: 'hammer', title: 'Hammer', signal: 'bullish', endTime: 100 }];
+  assert.strictEqual(store.setContextPatterns(key, found), 1);
+  assert.deepStrictEqual(store.contextFor(key).patterns, found);
+  assert.strictEqual(store.contextFor(key).pattern_count, 1);
+  assert.strictEqual(store.contextsWithoutPatterns().length, 0, 'it is not offered again');
+  store.close();
+});
+
+test('a stored pattern answer is never overwritten, not even by a different one', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['a', 'b'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  // "Looked and found none" is an answer, so a later pass must leave it alone.
+  store.saveContext(gxLib.contextRow(key, { entryStamp: '2026-12-09 09:30:00', patterns: [] }));
+  assert.strictEqual(store.contextsWithoutPatterns().length, 0);
+  assert.strictEqual(store.setContextPatterns(key, [{ tag: 'hammer', endTime: 1 }]), 0);
+  assert.deepStrictEqual(store.contextFor(key).patterns, []);
+  store.close();
+});
+
+test('filling with null changes nothing — there is nothing to say', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['a', 'b'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  store.saveContext(gxLib.contextRow(key, { entryStamp: '2026-12-09 09:30:00', patterns: null }));
+  assert.strictEqual(store.setContextPatterns(key, null), 0);
+  assert.strictEqual(store.contextFor(key).patterns, null);
+  store.close();
+});

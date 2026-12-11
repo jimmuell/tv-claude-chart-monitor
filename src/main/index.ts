@@ -1280,6 +1280,7 @@ function recordClosedPaperTrades(): void {
 const gymContext = sharedModule('gym-context.js') as {
   aiReadBefore: (recs: unknown[], entryMs: number | null) => unknown;
   patternsBefore: (hits: unknown[], entrySeconds: number | null, limit?: number) => unknown[];
+  patternsFromBars: (bars: unknown[], entrySeconds: number | null, opts: unknown) => unknown[] | null;
   contextRow: (tradeKey: string, input: unknown) => Record<string, unknown>;
 };
 
@@ -1300,16 +1301,38 @@ function snapshotTradeContext(): void {
       const recs = entryMs > 0 && recStore
         ? recStore.inRange(entryMs - 6 * 60 * 60 * 1000, entryMs, 50) as unknown[]
         : [];
+      // GYM-CONTEXT-MORE: patterns come from the bars already saved for this trade, run
+      // through TVCM's own detector with everything from the entry candle onward removed
+      // first. No snapshot yet means nobody looked — null, not an empty list — and the
+      // patterns are worked out BEFORE the row is built so `notes` describes what was
+      // actually stored rather than what was assumed.
+      const snap = gymTrades.candlesFor(t.trade_key) as { bars?: unknown[] } | null;
+      const patterns = snap && Array.isArray(snap.bars)
+        ? gymContext.patternsFromBars(snap.bars, entryMs / 1000,
+            { scan: sessionPatterns.scanSession, sessionDate: null, limit: 5 })
+        : null;
       const row = gymContext.contextRow(t.trade_key, {
         entryStamp: t.entry_time,
         aiRead: entryMs > 0 ? gymContext.aiReadBefore(recs, entryMs) : null,
-        patterns: [],
+        patterns,
       });
       if (gymTrades.saveContext(row) > 0 && row.ai_verdict) {
         console.log(`[gym-context] ${t.entry_time} — AI said ${row.ai_verdict}` +
           `${row.ai_direction ? ` ${row.ai_direction}` : ''}, ${row.ai_age_minutes}m old`);
       }
       return;   // one per pass, like the candles
+    }
+    // Nothing new to store: fill patterns onto a row whose candles have since arrived.
+    for (const c of gymTrades.contextsWithoutPatterns(25)) {
+      const snap = gymTrades.candlesFor(c.trade_key) as { bars?: unknown[] } | null;
+      if (!snap || !Array.isArray(snap.bars)) continue;
+      const entrySecs = gymCandles.stampToEpochSeconds(c.entry_time);
+      const found = gymContext.patternsFromBars(snap.bars, entrySecs,
+        { scan: sessionPatterns.scanSession, sessionDate: null, limit: 5 });
+      if (found && gymTrades.setContextPatterns(c.trade_key, found) > 0) {
+        console.log(`[gym-context] ${c.entry_time} — ${found.length} pattern(s) before entry`);
+      }
+      return;
     }
   } catch (err) {
     // Context is a nicety; it must never stop the feed.

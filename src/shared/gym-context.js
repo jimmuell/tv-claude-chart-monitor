@@ -104,16 +104,53 @@ function patternsBefore(hits, entrySeconds, limit) {
     }));
 }
 
+/**
+ * The patterns that had completed before the entry, found by running TVCM's own detector
+ * over the bars already saved for this trade (GYM-CONTEXT-MORE).
+ *
+ * **The bars are truncated before the detector ever sees them.** It is handed only candles
+ * that closed strictly before the entry, so the entry candle itself cannot influence what
+ * the coach says Jim could have seen. The hits are then filtered through `patternsBefore`
+ * as well — belt and braces, so a detector that looked ahead could not smuggle hindsight
+ * through either.
+ *
+ * `scan` is injected rather than required, so `session-patterns.js` stays the one place
+ * that decides what a pattern is and this file keeps no copy of that rule.
+ *
+ * Returns **null when there were no bars to look at** — which is not the same answer as
+ * `[]`, "we looked and there was nothing". A coach that cannot tell those apart would call
+ * a missing snapshot a clean chart.
+ */
+function patternsFromBars(bars, entrySeconds, options) {
+  const o = options || {};
+  const at = Number(entrySeconds);
+  const rows = (Array.isArray(bars) ? bars : [])
+    .filter(b => b && Number.isFinite(Number(b.time)) && Number(b.time) < at);
+  if (!Number.isFinite(at) || rows.length === 0) return null;
+  if (typeof o.scan !== 'function') return null;
+  try {
+    const out = o.scan(rows.slice().sort((a, b) => Number(a.time) - Number(b.time)),
+      { sessionDate: o.sessionDate ?? null, outcomeBars: 1 });
+    return patternsBefore(out && out.hits, at, o.limit);
+  } catch (_e) {
+    // A detector that throws costs the patterns, never the rest of the context.
+    return null;
+  }
+}
+
 /** The row stored for one trade's context, with a note for anything that was not available. */
 function contextRow(tradeKey, input) {
   const i = input || {};
   const tod = timeOfDay(i.entryStamp);
   const ai = i.aiRead || null;
-  const patterns = Array.isArray(i.patterns) ? i.patterns : [];
+  // null/undefined means nobody looked; [] means we looked and found none. The two are
+  // stored differently on purpose — see patternsFromBars.
+  const patterns = Array.isArray(i.patterns) ? i.patterns : null;
   const missing = [];
   if (!tod.timeOfDay) missing.push('entry time unreadable');
   if (!ai) missing.push('no AI read stored before this entry');
-  if (patterns.length === 0) missing.push('no completed patterns before this entry');
+  if (patterns === null) missing.push('no bars stored for this trade, so patterns were not looked for');
+  else if (patterns.length === 0) missing.push('no completed patterns before this entry');
   return {
     trade_key:          String(tradeKey),
     entry_time_of_day:  tod.timeOfDay,
@@ -124,13 +161,14 @@ function contextRow(tradeKey, input) {
     ai_structure:       ai ? ai.structure : null,
     ai_at:              ai ? ai.atMs : null,
     ai_age_minutes:     ai ? ai.ageMinutes : null,
-    patterns_json:      JSON.stringify(patterns),
-    pattern_count:      patterns.length,
+    patterns_json:      patterns === null ? null : JSON.stringify(patterns),
+    pattern_count:      patterns === null ? null : patterns.length,
     notes:              missing.length ? missing.join('; ') : null,
   };
 }
 
 module.exports = {
   SESSION_OPEN_MINUTES,
-  clockPartsOf, timeOfDay, latestBefore, aiReadBefore, patternsBefore, contextRow,
+  clockPartsOf, timeOfDay, latestBefore, aiReadBefore, patternsBefore,
+  patternsFromBars, contextRow,
 };

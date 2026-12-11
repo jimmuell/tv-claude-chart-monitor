@@ -151,8 +151,123 @@ test('what was not available is null AND said out loud, never invented', () => {
 });
 
 test('a trade with nothing known at all still produces a storable row', () => {
+  // Written before GYM-CONTEXT-MORE made "nobody looked" (null) distinct from "we looked
+  // and found none" ([]). With no patterns supplied at all, null is the honest answer.
   const row = gx.contextRow('k', {});
   assert.strictEqual(row.entry_time_of_day, null);
-  assert.strictEqual(row.patterns_json, '[]');
+  assert.strictEqual(row.patterns_json, null);
+  assert.strictEqual(row.pattern_count, null);
   assert.match(row.notes, /entry time unreadable/);
+});
+
+// ── GYM-CONTEXT-MORE: patterns from the bars already saved ─────────────
+//
+// The detector is `session-patterns.js scanSession` — the one place that decides what a
+// pattern is. Nothing here classifies a candle. The only job is to hand it bars that are
+// ALL strictly before the entry, so the entry candle itself can never influence what the
+// coach says Jim could have seen.
+
+const sp = require(path.join(__dirname, '../../src/shared/session-patterns.js'));
+
+/** `n` one-minute bars from `from`, flat unless `shape` overrides a bar. */
+function candles(from, n, shape = {}) {
+  return Array.from({ length: n }, (_, i) => ({
+    time: from + i * 60, open: 7000, high: 7002, low: 6998, close: 7000,
+    ...(shape[i] || {}),
+  }));
+}
+const C0 = 1796900000 - (1796900000 % 60);
+
+test('only bars strictly before the entry are ever shown to the detector', () => {
+  const seen = [];
+  const spy = (barsIn) => { seen.push(barsIn.map(b => b.time)); return { hits: [] }; };
+  const entry = C0 + 50 * 60;
+  gx.patternsFromBars(candles(C0, 100), entry, { scan: spy, sessionDate: '2026-12-11' });
+  assert.strictEqual(seen.length, 1);
+  const shown = seen[0];
+  assert.ok(shown.every(t => t < entry), 'the entry candle and later must never be passed in');
+  assert.strictEqual(shown[shown.length - 1], entry - 60, 'the last bar is the one before entry');
+  assert.strictEqual(shown.length, 50);
+});
+
+test('hits the detector reports are kept, newest first, and shaped for storage', () => {
+  const entry = C0 + 50 * 60;
+  const scan = () => ({ hits: [
+    { tag: 'hammer', title: 'Hammer', signal: 'bullish', endTime: C0 + 10 * 60 },
+    { tag: 'shooting-star', title: 'Shooting Star', signal: 'bearish', endTime: C0 + 30 * 60 },
+  ] });
+  const got = gx.patternsFromBars(candles(C0, 100), entry, { scan, sessionDate: '2026-12-11' });
+  assert.deepStrictEqual(got.map(p => p.tag), ['shooting-star', 'hammer']);
+  assert.deepStrictEqual(Object.keys(got[0]).sort(), ['endTime', 'signal', 'tag', 'title']);
+});
+
+test('a hit at or after the entry is dropped even if the detector returns one', () => {
+  // Belt and braces: the bars are already truncated, but the rule is applied again on the
+  // way out so a detector that looked ahead could not smuggle hindsight through.
+  const entry = C0 + 50 * 60;
+  const scan = () => ({ hits: [
+    { tag: 'before', endTime: entry - 60 },
+    { tag: 'at',     endTime: entry },
+    { tag: 'after',  endTime: entry + 600 },
+  ] });
+  const got = gx.patternsFromBars(candles(C0, 100), entry, { scan, sessionDate: '2026-12-11' });
+  assert.deepStrictEqual(got.map(p => p.tag), ['before']);
+});
+
+test('bars present but no patterns gives an EMPTY LIST — a real answer', () => {
+  const got = gx.patternsFromBars(candles(C0, 100), C0 + 50 * 60,
+    { scan: () => ({ hits: [] }), sessionDate: '2026-12-11' });
+  assert.deepStrictEqual(got, []);
+});
+
+test('no bars at all gives NULL — not the same thing as no patterns', () => {
+  for (const bad of [null, undefined, []]) {
+    assert.strictEqual(gx.patternsFromBars(bad, C0 + 50 * 60,
+      { scan: () => ({ hits: [] }), sessionDate: 'x' }), null, JSON.stringify(bad));
+  }
+  // Bars exist but none of them predate the entry: also nothing to look at.
+  assert.strictEqual(gx.patternsFromBars(candles(C0, 10), C0, { scan: () => ({ hits: [] }) }), null);
+});
+
+test('a detector that throws costs the patterns, not the whole context', () => {
+  const got = gx.patternsFromBars(candles(C0, 100), C0 + 50 * 60,
+    { scan: () => { throw new Error('boom'); }, sessionDate: 'x' });
+  assert.strictEqual(got, null);
+});
+
+test('it works against the REAL detector, not just a stub', () => {
+  // A three-candle downtrend then a hammer, all well before the entry.
+  const bars = candles(C0, 60, {
+    40: { open: 7000, high: 7001, low: 6980, close: 6999 },   // long lower wick
+  });
+  const entry = C0 + 55 * 60;
+  const got = gx.patternsFromBars(bars, entry, { scan: sp.scanSession, sessionDate: null });
+  assert.ok(Array.isArray(got), 'the real scanner returns a list, not null');
+  assert.ok(got.every(p => p.endTime < entry), 'and nothing from the entry bar onward');
+});
+
+test('the stored row keeps empty-list and no-data apart', () => {
+  const withNone = gx.contextRow('k', { entryStamp: '2026-12-11 09:30:00', patterns: [] });
+  assert.strictEqual(withNone.patterns_json, '[]');
+  assert.strictEqual(withNone.pattern_count, 0);
+  assert.match(withNone.notes, /no completed patterns before this entry/);
+
+  const withNoData = gx.contextRow('k', { entryStamp: '2026-12-11 09:30:00', patterns: null });
+  assert.strictEqual(withNoData.patterns_json, null, 'null means nobody looked');
+  assert.strictEqual(withNoData.pattern_count, null);
+  assert.match(withNoData.notes, /no bars stored/);
+});
+
+test('notes describe what was actually stored, not what was assumed', () => {
+  // The live check caught this: patterns were patched onto the row AFTER contextRow had
+  // already written its notes, so a row with five patterns still said "no completed
+  // patterns before this entry". The notes must be computed from the same value stored.
+  const found = [{ tag: 'hammer', title: 'Hammer', signal: 'bullish', endTime: 100 }];
+  const row = gx.contextRow('k', { entryStamp: '2026-12-11 09:30:00',
+    aiRead: { verdict: 'wait', direction: null, confidence: 0.3, structure: null,
+              atMs: 1, ageMinutes: 2 },
+    patterns: found });
+  assert.strictEqual(row.pattern_count, 1);
+  assert.strictEqual(row.notes, null, 'nothing was missing, so nothing is claimed missing');
+  assert.ok(!/no completed patterns/.test(String(row.notes)));
 });

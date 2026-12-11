@@ -106,8 +106,11 @@ const CREATE_GYM_TRADE_CONTEXT = `
     ai_structure       TEXT,
     ai_at              INTEGER,
     ai_age_minutes     INTEGER,
-    patterns_json      TEXT    NOT NULL,
-    pattern_count      INTEGER NOT NULL DEFAULT 0,
+    -- NULLABLE on purpose (GYM-CONTEXT-MORE): NULL means no bars were stored so nobody
+    -- looked; '[]' means the detector ran and found nothing. A coach that cannot tell
+    -- those apart would call a missing snapshot a clean chart.
+    patterns_json      TEXT,
+    pattern_count      INTEGER,
     notes              TEXT,
     stored_at          INTEGER NOT NULL
   );
@@ -336,22 +339,48 @@ export class GymTradeStore {
     return stmt.run({ ...row, stored_at: this.now() }).changes;
   }
 
+  /** Context rows that have no patterns yet, so a later pass can fill them in. */
+  contextsWithoutPatterns(limit = 25): Array<{ trade_key: string; entry_time: string | null; session_date: string | null }> {
+    return this.db.prepare(`
+      SELECT c.trade_key, t.entry_time, t.session_date
+      FROM gym_trade_context c JOIN gym_trades t ON t.trade_key = c.trade_key
+      WHERE c.patterns_json IS NULL AND t.entry_time IS NOT NULL
+      ORDER BY t.exit_time DESC LIMIT ?
+    `).all(limit) as Array<{ trade_key: string; entry_time: string | null; session_date: string | null }>;
+  }
+
+  /**
+   * Fills in the patterns for a context row that has none yet. **Never overwrites a
+   * non-null value** — a stored answer is evidence of what the data said at the time.
+   */
+  setContextPatterns(tradeKey: string, patterns: unknown[] | null): number {
+    if (patterns === null) return 0;
+    return this.db.prepare(
+      'UPDATE gym_trade_context SET patterns_json=?, pattern_count=? ' +
+      'WHERE trade_key=? AND patterns_json IS NULL')
+      .run(JSON.stringify(patterns), patterns.length, tradeKey).changes;
+  }
+
   /** One trade's saved context, with the patterns parsed back out. Null when there is none. */
   contextFor(tradeKey: string): Record<string, unknown> | null {
     const row = this.db.prepare('SELECT * FROM gym_trade_context WHERE trade_key=?')
       .get(tradeKey) as Record<string, unknown> | undefined;
     if (!row) return null;
-    return { ...row, patterns: JSON.parse(String(row.patterns_json)) };
+    return { ...row, patterns: row.patterns_json === null ? null : JSON.parse(String(row.patterns_json)) };
   }
 
   /** How many contexts exist, and how many of them actually found an AI read or a pattern. */
-  contextCounts(): { rows: number; withAi: number; withPatterns: number } {
+  contextCounts(): { rows: number; withAi: number; withPatterns: number;
+                     lookedFoundNone: number; neverLooked: number } {
     return this.db.prepare(`
       SELECT COUNT(*) AS rows,
              SUM(CASE WHEN ai_verdict IS NOT NULL THEN 1 ELSE 0 END) AS withAi,
-             SUM(CASE WHEN pattern_count > 0 THEN 1 ELSE 0 END) AS withPatterns
+             SUM(CASE WHEN pattern_count > 0 THEN 1 ELSE 0 END) AS withPatterns,
+             SUM(CASE WHEN pattern_count = 0 THEN 1 ELSE 0 END) AS lookedFoundNone,
+             SUM(CASE WHEN patterns_json IS NULL THEN 1 ELSE 0 END) AS neverLooked
       FROM gym_trade_context
-    `).get() as { rows: number; withAi: number; withPatterns: number };
+    `).get() as { rows: number; withAi: number; withPatterns: number;
+                  lookedFoundNone: number; neverLooked: number };
   }
 
   /** Closes the handle. Tests use it; the app holds one open for its lifetime. */
