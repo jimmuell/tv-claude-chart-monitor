@@ -184,3 +184,10 @@ The Pine indicator also natively computes ORB from the 8:30–8:45 AM CST sessio
 ## Dark theme tokens
 
 `--bg` `#1e222d` · `--surface` `#262b3d` · `--text-primary` `#d1d4dc` · `--text-secondary` `#787b86` · `--accent` `#26a69a` · `--bearish` `#ef5350` · `--border` `#363a45`
+
+## TradingGYM work (from Dec 2026)
+
+- Product spec: `docs/PRD-tradinggym-poc.md`. Task list: `docs/TRACKER.md` — read both before any GYM-* prompt.
+- Tasks are sized for 5–10 minutes. If one grows bigger, stop, report, and propose a split.
+- Every prompt's final task updates its row in `docs/TRACKER.md` (status, date, prompt number, one-line result).
+- 11 Dec 2026: the 14 Jul no-copy rule is lifted — code from TradingGYM or mes-orb-strategy may be copied when it speeds the work; note the source in a comment.
