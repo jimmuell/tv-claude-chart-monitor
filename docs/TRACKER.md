@@ -13,14 +13,14 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 ## Before TradingGYM work (open TVCM fixes)
 | ID | What it does | Prompt | Status | Result |
 |---|---|---|---|---|
-| TVCM-67 PANEL-OPEN | Panel window opens when "Show Panel" is clicked | 64 | doing | Waiting on Jim's click test |
-| TVCM-68 PAPER-RECON | Explain the $22.50 / 1-contract gap on 12-10 paper | 65 | todo | |
+| TVCM-67 PANEL-OPEN | Panel window opens when "Show Panel" is clicked | 64 | done | 2026-12-10 v0.3.8-pnl — panel was opening on another desktop; fixed |
+| TVCM-68 PAPER-RECON | Explain the $22.50 / 1-contract gap on 12-10 paper | 65 | done | 2026-12-10 — no gap; matches TradingView to the cent (gap was trades after the export) |
 
 ## Phase 1 — Tag, capture, save
 | ID | What it does | Prompt | Status | Result |
 |---|---|---|---|---|
 | GYM-DOCS-IN-REPO | PRD + this tracker committed; CLAUDE.md points to them | — | done | Done by Claude Chat 2026-12-11 |
-| GYM-TRADE-STORE | Each closed paper trade saved as one record (entry, exit, side, size, fees, result) | | todo | |
+| GYM-TRADE-STORE | Each closed paper trade saved as one record (entry, exit, side, size, fees, result) | 66 | done | 2026-12-11 — `gym_trades` table in its own `userData/gym.db`; 82 trades backfilled, matches priceAll to the cent on all 3 sessions |
 | GYM-EXIT-TYPE | Record how the trade ended: stop, target, closed by hand, cancelled | | todo | |
 | GYM-CANDLE-SNAP | Attach candles ~30 before entry to ~10 after exit | | todo | |
 | GYM-CONTEXT-SNAP | Attach AI read, patterns, nearby levels, time of day at entry | | todo | |

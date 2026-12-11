@@ -20,6 +20,7 @@ import type { FeeConfig } from './fee-calculator';
 import { loadSettings, saveSettings, getSettings } from './settings';
 import { createManualAnalysis } from './manual-analysis';
 import { TradeStore } from './trade-store';
+import { GymTradeStore } from './gym-trade-store';
 import { analysisErrorPayload } from './status-payload';
 import { runStartupStep, startupFailureText, type StartupFailure } from './startup-guard';
 import { RecommendationStore } from './recommendation-store';
@@ -140,6 +141,8 @@ let correctionsStore: CorrectionsStore | null = null;
 let openingStore:     OpeningBalanceStore | null = null;
 let ledgerStore:      DailyLedgerStore | null = null;
 let paperJournal:     PaperJournalStore | null = null;
+// GYM-TRADE-STORE: the permanent record every later TradingGYM feature reads from.
+let gymTrades:        GymTradeStore     | null = null;
 let pnlWindow:       BrowserWindow | null = null;
 let trayTitleTimer:  ReturnType<typeof setInterval> | null = null;
 /** TVCM-61: keeps the mode strip's clock honest and expires the off-hours switch. */
@@ -1218,6 +1221,28 @@ function sessionDetail(sessionDate: string): import('../shared/types').SessionDe
   return exported ?? { sessionDate, session: null, trades: [], fills: [], boundary: null };
 }
 
+/**
+ * Writes down every closed paper round trip the journal currently knows about
+ * (GYM-TRADE-STORE). Safe to call as often as we like: a trade already on record is
+ * skipped by its key, so this is "make sure these are stored", not "store these".
+ */
+function recordClosedPaperTrades(): void {
+  if (!gymTrades || !paperJournal) return;
+  try {
+    const priced = paperJournal.priceAll('paper', {
+      perContractSideFee:     getSettings().feePerContractSide ?? 0.59,
+      liquidationPerContract: getSettings().feeLiquidationPerContract ?? 2.50,
+    }) as { trades?: unknown[]; account?: unknown };
+    // The account id comes off the journal itself, so a row always says whose trade it was.
+    const journal = paperJournal.get('paper') as { account?: unknown };
+    const added = gymTrades.save(priced, journal?.account ?? null);
+    if (added > 0) console.log(`[gym-trades] recorded ${added} closed paper trade(s)`);
+  } catch (err) {
+    // A coaching record that cannot be written must never stop the app trading.
+    console.error('[gym-trades] could not record closed paper trades —', (err as Error).message);
+  }
+}
+
 /** Repaints the tray and pushes the merged view to both windows. */
 function publishPnl(): void {
   refreshTrayTitle();
@@ -1527,6 +1552,11 @@ app.on('ready', () => {
   ledgerStore      = new DailyLedgerStore(app.getPath('userData'));
   // Paper only, enforced inside the store as well as at every call site.
   paperJournal     = new PaperJournalStore(app.getPath('userData'));
+  gymTrades        = new GymTradeStore(app.getPath('userData'));
+  // GYM-TRADE-STORE: everything priceAll already knows about, written down once at
+  // startup. Re-running it is free — the trade key makes a second write a no-op — so a
+  // restart is how a record missed while TVCM was shut is picked up.
+  recordClosedPaperTrades();
   // The ledger answers "did that session trade?" for the opening balance's roll guard.
   // Across a weekend an unchanged balance is the ROLLED one, and until TVCM-49 the guard
   // read unchanged as "not rolled" and refused 2026-11-23's correct figure forever.
@@ -1556,7 +1586,13 @@ app.on('ready', () => {
     perContractSideFee: () => getSettings().feePerContractSide ?? 0.59,
     liquidationPerContract: () => getSettings().feeLiquidationPerContract ?? 2.50,
     paperJournal: {
-      observe:  (mode, input) => paperJournal?.observe(mode, input) ?? null,
+      observe:  (mode, input) => {
+        const seen = paperJournal?.observe(mode, input) ?? null;
+        // GYM-TRADE-STORE: new fills may have closed a round trip. Writing them all again
+        // is cheap and idempotent, so nothing has to work out which ones are new.
+        recordClosedPaperTrades();
+        return seen;
+      },
       priceAll: (mode, opts)  => paperJournal!.priceAll(mode, opts),
     },
     corrections: () => correctionsStore?.list(paperMode() ? 'paper' : 'live') ?? [],
