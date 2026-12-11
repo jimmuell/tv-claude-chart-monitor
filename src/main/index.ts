@@ -1340,6 +1340,49 @@ function snapshotTradeContext(): void {
   }
 }
 
+const gymExcursion = sharedModule('gym-excursion.js') as {
+  excursionFor: (trade: unknown, bars: unknown[], opts?: unknown) => Record<string, unknown>;
+  excursionRow: (result: unknown) => Record<string, unknown>;
+};
+
+/**
+ * Measures how far price went against each trade and how far it went for it (GYM-MAX-MOVE).
+ *
+ * Reads only what is already stored — the trade row and its saved bars — so it needs no
+ * chart and cannot be disturbed by what the chart is showing now. One trade per pass, like
+ * the snapshotters it follows. A trade whose bars cannot answer is left unmeasured rather
+ * than recorded as a flat trade.
+ */
+function measureTradeExcursions(): void {
+  if (!gymTrades) return;
+  try {
+    for (const t of gymTrades.tradesNeedingExcursion(25)) {
+      const snap = gymTrades.candlesFor(t.trade_key) as { bars?: unknown[] } | null;
+      if (!snap || !Array.isArray(snap.bars) || snap.bars.length === 0) continue;
+      const result = gymExcursion.excursionFor({
+        side: t.side,
+        avgEntry: t.entry_price,
+        avgExit: t.exit_price,
+        entrySeconds: gymCandles.stampToEpochSeconds(t.entry_time),
+        exitSeconds: gymCandles.stampToEpochSeconds(t.exit_time),
+      }, snap.bars);
+      // Nothing measurable: leave the row alone so a later task with better bars can fill
+      // it. Writing nulls would say "measured, and the answer was nothing".
+      if (result.maxAdversePts === null) continue;
+      if (gymTrades.setExcursion(t.trade_key, gymExcursion.excursionRow(result)) > 0) {
+        console.log(`[gym-move] ${t.exit_time} ${t.side} — ${result.maxAdversePts} pt against, ` +
+          `${result.maxFavorablePts} pt for` +
+          `${result.afterExitFavorablePts !== null
+            ? `, ${result.afterExitFavorablePts} pt more after the exit` : ''}`);
+      }
+      return;   // one per pass
+    }
+  } catch (err) {
+    // A missing measurement must never stop the feed or the trading.
+    console.error('[gym-move] could not measure —', (err as Error).message);
+  }
+}
+
 const unreachableTrades = new Set<string>();
 /** How many unreachable trades have been reported, so the count logs on change only. */
 let unreachableSaid = 0;
@@ -1740,6 +1783,7 @@ app.on('ready', () => {
         // rides the feed's own tick rather than the moment of close.
         void snapshotTradeCandles();
         snapshotTradeContext();
+        measureTradeExcursions();
         return seen;
       },
       priceAll: (mode, opts)  => paperJournal!.priceAll(mode, opts),

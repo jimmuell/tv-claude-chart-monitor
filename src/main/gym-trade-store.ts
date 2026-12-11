@@ -27,7 +27,7 @@ const gym = sharedModule('gym-trades.js') as {
 };
 
 /**
- * How a trade ended, added after the table already held rows — see addExitColumns().
+ * How a trade ended, added after the table already held rows — see addLaterColumns().
  * Exported so a test can hold it against the keys `classifyExit` returns; the two drifting
  * apart would break an INSERT on a live write rather than in the suite (GYM-SIDE-RULE).
  */
@@ -36,6 +36,24 @@ export const EXIT_COLUMNS: Array<[string, string]> = [
   ['exit_order_type', 'INTEGER'],
   ['exit_bracket',    'INTEGER'],
   ['exit_source',     'TEXT'],
+];
+
+/**
+ * How far price went against the trade and how far it went for it (GYM-MAX-MOVE). Added by
+ * ALTER TABLE for the same reason the exit columns were: the rows already exist and the
+ * measurements are useless if the trades they describe are lost. Exported so a test can hold
+ * it against what `excursionRow()` returns — the two drifting apart would break a live
+ * UPDATE rather than the suite.
+ */
+export const EXCURSION_COLUMNS: Array<[string, string]> = [
+  ['max_adverse_pts',              'REAL'],
+  ['max_favorable_pts',            'REAL'],
+  ['after_exit_favorable_pts',     'REAL'],
+  ['max_adverse_dollars',          'REAL'],
+  ['max_favorable_dollars',        'REAL'],
+  ['after_exit_favorable_dollars', 'REAL'],
+  ['excursion_partial_bars',       'INTEGER'],
+  ['excursion_note',               'TEXT'],
 ];
 
 /**
@@ -152,19 +170,20 @@ export class GymTradeStore {
     this.db.exec(CREATE_GYM_TRADES);
     this.db.exec(CREATE_GYM_TRADE_CANDLES);
     this.db.exec(CREATE_GYM_TRADE_CONTEXT);
-    this.addExitColumns();
+    this.addLaterColumns();
     this.clearEmptyCandleSnapshots();
   }
 
   /**
-   * Adds the GYM-EXIT-TYPE columns to a table that already has rows. ALTER TABLE, never
-   * DROP: the 82 trades saved by GYM-TRADE-STORE keep everything they had and simply gain
-   * four nulls, which the labelling pass then fills in.
+   * Adds every column introduced after the table already had rows — the GYM-EXIT-TYPE
+   * labels and the GYM-MAX-MOVE excursion figures. ALTER TABLE, never DROP: the trades
+   * already saved keep everything they had and simply gain nulls, which the labelling and
+   * measuring passes then fill in.
    */
-  private addExitColumns(): void {
+  private addLaterColumns(): void {
     const have = new Set((this.db.prepare('PRAGMA table_info(gym_trades)').all() as Array<{ name: string }>)
       .map(c => c.name));
-    for (const [name, type] of EXIT_COLUMNS) {
+    for (const [name, type] of EXIT_COLUMNS.concat(EXCURSION_COLUMNS)) {
       if (!have.has(name)) this.db.exec(`ALTER TABLE gym_trades ADD COLUMN ${name} ${type}`);
     }
   }
@@ -319,6 +338,49 @@ export class GymTradeStore {
              COALESCE(SUM(bar_count), 0) AS bars
       FROM gym_trade_candles
     `).get() as { snapshots: number; partial: number; wrongTimeframe: number; bars: number };
+  }
+
+  /**
+   * Trades with candles but no excursion figures yet, newest exit first. A trade with no
+   * snapshot is never offered — there is nothing to measure, and a missing snapshot must
+   * not be recorded as a flat trade.
+   */
+  tradesNeedingExcursion(limit = 25): Array<{ trade_key: string; side: string | null;
+      entry_price: number | null; exit_price: number | null;
+      entry_time: string | null; exit_time: string | null }> {
+    return this.db.prepare(`
+      SELECT t.trade_key, t.side, t.entry_price, t.exit_price, t.entry_time, t.exit_time
+      FROM gym_trades t JOIN gym_trade_candles c ON c.trade_key = t.trade_key
+      WHERE t.max_adverse_pts IS NULL AND c.bar_count > 0
+      ORDER BY t.exit_time DESC LIMIT ?
+    `).all(limit) as Array<{ trade_key: string; side: string | null;
+      entry_price: number | null; exit_price: number | null;
+      entry_time: string | null; exit_time: string | null }>;
+  }
+
+  /**
+   * Writes one trade's excursion figures. **Never overwrites a non-null value** — a stored
+   * measurement is evidence of what the saved bars said, and a re-measurement must not
+   * revise it silently. Returns 1 when a row was filled, 0 when it was already measured.
+   */
+  setExcursion(tradeKey: string, row: Record<string, unknown>): number {
+    const names = EXCURSION_COLUMNS.map(([n]) => n);
+    const sql = `UPDATE gym_trades SET ${names.map(n => `${n} = @${n}`).join(', ')} `
+      + 'WHERE trade_key = @trade_key AND max_adverse_pts IS NULL';
+    const params: Record<string, unknown> = { trade_key: tradeKey };
+    for (const n of names) params[n] = row[n] ?? null;
+    return this.db.prepare(sql).run(params).changes;
+  }
+
+  /** How many trades carry excursion figures, and how many had a partly-inside bar. */
+  excursionCounts(): { measured: number; unmeasured: number; partial: number; ranOn: number } {
+    return this.db.prepare(`
+      SELECT SUM(CASE WHEN max_adverse_pts IS NOT NULL THEN 1 ELSE 0 END) AS measured,
+             SUM(CASE WHEN max_adverse_pts IS NULL     THEN 1 ELSE 0 END) AS unmeasured,
+             SUM(CASE WHEN excursion_partial_bars > 0  THEN 1 ELSE 0 END) AS partial,
+             SUM(CASE WHEN after_exit_favorable_pts > 0 THEN 1 ELSE 0 END) AS ranOn
+      FROM gym_trades
+    `).get() as { measured: number; unmeasured: number; partial: number; ranOn: number };
   }
 
   /** Closed trades with no context row yet, newest exit first. */

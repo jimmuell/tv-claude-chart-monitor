@@ -9,7 +9,7 @@ const fs     = require('fs');
 const os     = require('os');
 const path   = require('path');
 
-const { GymTradeStore, EXIT_COLUMNS } = require(path.join(__dirname, '../../dist/main/main/gym-trade-store.js'));
+const { GymTradeStore, EXIT_COLUMNS, EXCURSION_COLUMNS } = require(path.join(__dirname, '../../dist/main/main/gym-trade-store.js'));
 
 /** A throwaway userData directory, so no test ever touches Jim's own database. */
 function tmpDir() {
@@ -626,5 +626,133 @@ test('filling with null changes nothing — there is nothing to say', () => {
   store.saveContext(gxLib.contextRow(key, { entryStamp: '2026-12-09 09:30:00', patterns: null }));
   assert.strictEqual(store.setContextPatterns(key, null), 0);
   assert.strictEqual(store.contextFor(key).patterns, null);
+  store.close();
+});
+
+// ── GYM-MAX-MOVE: how far price went against the trade and for it ──────
+
+const exLib = require(path.join(__dirname, '../../src/shared/gym-excursion.js'));
+
+/** A trade with a real candle window around it, ready to be measured. */
+function tradeWithCandles(store, over) {
+  store.save({ trades: [trade({ orderIds: ['x1', 'x2'], ...over })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  const t0 = 1796900000 - (1796900000 % 60);
+  const all = barsFrom(t0, 100);
+  store.saveCandles(gcLib.snapshotRow(key, '1',
+    gcLib.windowFor(all, all[50].time, all[55].time)));
+  return { key, entrySeconds: all[50].time, exitSeconds: all[55].time };
+}
+
+test('the excursion columns exist on a table that already held rows', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const have = new Set(store.database.prepare('PRAGMA table_info(gym_trades)').all()
+    .map(c => c.name));
+  for (const [name] of EXCURSION_COLUMNS) {
+    assert.ok(have.has(name), `${name} must be a column, added by ALTER TABLE`);
+  }
+  store.close();
+});
+
+test('EXCURSION_COLUMNS and excursionRow() name the same fields', () => {
+  // Two lists of column names is exactly the "same rule written twice" shape that cost
+  // GYM-EXIT-TYPE and GYM-BRACKET-FIX. Held against each other, they cannot drift.
+  const inTable = EXCURSION_COLUMNS.map(([n]) => n).sort();
+  const inRow = Object.keys(exLib.excursionRow({})).sort();
+  assert.deepStrictEqual(inRow, inTable);
+});
+
+test('only a trade with candles is offered for measuring', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [
+    trade({ orderIds: ['a', 'b'] }),
+    trade({ orderIds: ['c', 'd'], closeTime: '2026-12-09 09:00:00' }),
+  ] }, 'acct');
+  assert.strictEqual(store.tradesNeedingExcursion().length, 0,
+    'no snapshots yet, so there is nothing to measure');
+
+  const key = store.all()[0].trade_key;
+  const t0 = 1796900000 - (1796900000 % 60);
+  const all = barsFrom(t0, 100);
+  store.saveCandles(gcLib.snapshotRow(key, '1', gcLib.windowFor(all, all[50].time, all[55].time)));
+  const offered = store.tradesNeedingExcursion();
+  assert.strictEqual(offered.length, 1, 'only the one with bars');
+  assert.strictEqual(offered[0].trade_key, key);
+  assert.ok(offered[0].side && offered[0].entry_price, 'with what it takes to measure it');
+  store.close();
+});
+
+test('a measured trade stops being offered and keeps its figures', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const { key, entrySeconds, exitSeconds } = tradeWithCandles(store);
+  const bars = store.candlesFor(key).bars;
+  const r = exLib.excursionFor(
+    { side: 'long', avgEntry: 7050.5, avgExit: 7055.5, entrySeconds, exitSeconds }, bars);
+  assert.strictEqual(store.setExcursion(key, exLib.excursionRow(r)), 1);
+  assert.strictEqual(store.tradesNeedingExcursion().length, 0);
+
+  const row = store.all().find(t => t.trade_key === key);
+  assert.strictEqual(row.max_adverse_pts, r.maxAdversePts);
+  assert.strictEqual(row.max_favorable_pts, r.maxFavorablePts);
+  assert.strictEqual(row.after_exit_favorable_pts, r.afterExitFavorablePts);
+  assert.strictEqual(row.max_adverse_dollars, r.maxAdverseDollars);
+  store.close();
+});
+
+test('a stored measurement is never overwritten by a second pass', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const { key, entrySeconds, exitSeconds } = tradeWithCandles(store);
+  const bars = store.candlesFor(key).bars;
+  const first = exLib.excursionFor(
+    { side: 'long', avgEntry: 7050.5, avgExit: 7055.5, entrySeconds, exitSeconds }, bars);
+  store.setExcursion(key, exLib.excursionRow(first));
+
+  // A later pass measuring differently must not revise the record.
+  assert.strictEqual(store.setExcursion(key, exLib.excursionRow(
+    { maxAdversePts: 999, maxFavorablePts: 999 })), 0);
+  assert.strictEqual(store.all().find(t => t.trade_key === key).max_adverse_pts,
+    first.maxAdversePts);
+  store.close();
+});
+
+test('a zero is stored as a zero, and is then not offered again', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const { key, entrySeconds, exitSeconds } = tradeWithCandles(store);
+  const bars = store.candlesFor(key).bars;
+  // Entering at the window's low means price never went against the trade: a real 0,
+  // which must not be mistaken for "not measured yet".
+  const low = Math.min(...bars.filter(b => b.time >= entrySeconds && b.time <= exitSeconds)
+    .map(b => b.low));
+  const r = exLib.excursionFor(
+    { side: 'long', avgEntry: low, avgExit: low + 2, entrySeconds, exitSeconds }, bars);
+  assert.strictEqual(r.maxAdversePts, 0);
+  store.setExcursion(key, exLib.excursionRow(r));
+  assert.strictEqual(store.all().find(t => t.trade_key === key).max_adverse_pts, 0);
+  assert.strictEqual(store.tradesNeedingExcursion().length, 0,
+    'zero is an answer, so the trade is finished with');
+  store.close();
+});
+
+test('excursionCounts separates measured from unmeasured', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const { key, entrySeconds, exitSeconds } = tradeWithCandles(store);
+  store.save({ trades: [trade({ orderIds: ['z1', 'z2'], closeTime: '2026-12-09 09:00:00' })] }, 'acct');
+  assert.deepStrictEqual(store.excursionCounts(), { measured: 0, unmeasured: 2, partial: 0, ranOn: 0 });
+
+  const bars = store.candlesFor(key).bars;
+  store.setExcursion(key, exLib.excursionRow(exLib.excursionFor(
+    { side: 'long', avgEntry: 7050.5, avgExit: 7051, entrySeconds: entrySeconds + 20, exitSeconds },
+    bars)));
+  const c = store.excursionCounts();
+  assert.strictEqual(c.measured, 1);
+  assert.strictEqual(c.unmeasured, 1, 'the one with no candles is still unmeasured');
+  assert.strictEqual(c.partial, 1, 'he entered partway through the minute');
+  assert.strictEqual(c.ranOn, 1, 'and price kept going his way after the exit');
   store.close();
 });

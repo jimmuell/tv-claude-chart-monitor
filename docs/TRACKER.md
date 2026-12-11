@@ -33,8 +33,7 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 | GYM-CANDLE-EMPTY | Stop saving empty candle snapshots for old trades | 74 | done | 2026-12-11 — a 0-bar window writes nothing and the trade keeps its slot; unreachable trades remembered for the session. Cleanup also runs at startup, because the running build keeps writing them until TVCM is restarted (Jim was short 5, so no restart) |
 | GYM-CONTEXT-SNAP | Attach AI read, patterns, nearby levels, time of day at entry | 75 | split | 2026-12-11 — time of day and the AI read done (projected 95 of 96 trades find a read before entry); patterns and levels/ORB left as GYM-CONTEXT-MORE. Jim was short 10, so takes effect at next restart |
 | GYM-CONTEXT-MORE | Add patterns and levels to each trade's entry context | 76 | split | 2026-12-11 — patterns done, from the saved bars through TVCM's own detector with the entry candle onward removed; live 32 of 41 context rows carry patterns. Levels/ORB left as GYM-LEVELS |
-| GYM-LEVELS | Nearest levels and opening-range width at entry | | todo | Split from prompt 76. swing-pivots.js and strategies/orb.js exist; ORB needs 08:30-08:45 bars, which the saved ~30-before window does not contain |
-| GYM-MAX-MOVE | Record how far price went against and for the trade | | todo | |
+| GYM-MAX-MOVE | Record how far price went against and for the trade | 77 | done | 2026-12-11 — max adverse / max favourable / after-exit run-on in points and dollars, measured from the saved bars only; live 38 of 38 trades with candles measured, one hand-checked against its raw bars exactly. Every row carries the partial-bar flag, because an entry almost never lands on the minute |
 | GYM-SETUP-LIST | Setup list in settings (starts with "Trend pullback, 1-min") | | todo | |
 | GYM-TAG-BUTTON | One click at entry tags the trade with a setup | | todo | |
 | GYM-SESSION-SAVE | Save button stores the session | | todo | |
@@ -50,5 +49,6 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 - Ready-for-live scorecard (editable template)
 - Setup rules from ~50 trades, then 15-year test and comparison
 - Pro module (commercial data license first) — last, if at all
+- GYM-LEVELS — nearest levels and opening-range width at entry. Split from prompt 76. swing-pivots.js and strategies/orb.js both exist, but the opening range needs the 08:30-08:45 bars and the saved ~30-bars-before window does not reach them; it needs a bar-source decision first (store the range once per session as it forms, or give the snapshotter a second wider read)
 - GYM-BACKFILL-ORDER — tidy: run startup backfill after the feed's first read (sweep §3, low risk)
 - AMP live-path sweep — same bug hunt on the live-money path (sweep §5.3)
