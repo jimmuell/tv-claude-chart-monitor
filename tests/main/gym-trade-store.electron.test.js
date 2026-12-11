@@ -9,7 +9,7 @@ const fs     = require('fs');
 const os     = require('os');
 const path   = require('path');
 
-const { GymTradeStore } = require(path.join(__dirname, '../../dist/main/main/gym-trade-store.js'));
+const { GymTradeStore, EXIT_COLUMNS } = require(path.join(__dirname, '../../dist/main/main/gym-trade-store.js'));
 
 /** A throwaway userData directory, so no test ever touches Jim's own database. */
 function tmpDir() {
@@ -270,5 +270,27 @@ test('exitCounts groups by type and source', () => {
   assert.strictEqual(find('by_hand').trades, 2);
   assert.strictEqual(find('target').trades, 1);
   assert.strictEqual(find('unknown').trades, 1);
+  store.close();
+});
+
+// ── GYM-SIDE-RULE task 2: the exit columns must match what the classifier returns ──
+//
+// gym-trades.js already has this test for COLUMNS, and it is what stops the INSERT drifting
+// from the table. EXIT_COLUMNS, added by GYM-EXIT-TYPE, never got the equivalent — so a
+// fifth exit field would have gone into the classifier and not into the schema, and the
+// insert would have failed on a live write rather than in a test.
+
+test('EXIT_COLUMNS matches the keys classifyExit returns, both ways', () => {
+  const gym = require(path.join(__dirname, '../../src/shared/gym-trades.js'));
+  const declared = EXIT_COLUMNS.map(([name]) => name);
+  const fromClassifier = Object.keys(gym.classifyExit({ orderType: 1, parentType: 2 }));
+  assert.deepStrictEqual(declared.slice().sort(), fromClassifier.slice().sort(),
+    'every key the classifier produces must have a column, and vice versa');
+  // An unknown exit must produce the same key set, or the insert binds a missing parameter.
+  assert.deepStrictEqual(Object.keys(gym.classifyExit(null)).sort(), fromClassifier.slice().sort());
+  // And every declared column must really exist in the table.
+  const store = new GymTradeStore(tmpDir());
+  const inTable = new Set(store.database.prepare('PRAGMA table_info(gym_trades)').all().map(c => c.name));
+  for (const name of declared) assert.ok(inTable.has(name), `${name} must be a real column`);
   store.close();
 });

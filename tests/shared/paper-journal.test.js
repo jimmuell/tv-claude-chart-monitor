@@ -370,3 +370,55 @@ test('a trade the reset ended is listed as open on the day, not lost', () => {
   assert.strictEqual(s.tradeReconciliation.openTradeIds.length, 1);
   assert.strictEqual(s.tradeReconciliation.tradeCount, 2, 'the two that closed');
 });
+
+// ── GYM-SIDE-RULE: one rule for which way a fill points ─────────────────
+//
+// GYM-FEED-SWEEP found signedQtyOf deciding direction with `Number(e.side) >= 0 ? 1 : -1`,
+// reading the RAW execution. live-feed's decodeSide accepts only exactly +1 or -1 and every
+// other consumer SKIPS what it refuses — so a side of 0, null or "1" was counted as a BUY
+// here and dropped everywhere else. It is reachable only through openQtyAtReset, the
+// quantity recorded when TradingView wipes the paper account: the one moment there is no
+// second copy of the truth and no undo.
+
+const lfSide = require(path.join(__dirname, '../../src/shared/live-feed.js'));
+
+/** A journaled fill, as the store holds one. */
+const jf = (side, qty) => ({ execId: 'x', segment: 0, firstSeenAt: 1,
+  execution: { id: 'x', orderId: 'o', side, qty, price: 7000, time: 1 } });
+
+test('a buy is +qty and a sell is -qty, as they always were', () => {
+  assert.strictEqual(pj.signedQtyOf([jf(1, 5)]), 5);
+  assert.strictEqual(pj.signedQtyOf([jf(-1, 5)]), -5);
+  assert.strictEqual(pj.signedQtyOf([jf(1, 5), jf(-1, 5)]), 0);
+  assert.strictEqual(pj.signedQtyOf([jf(1, 10), jf(-1, 3)]), 7);
+});
+
+test('a side TradingView never sends is skipped, not guessed as a buy', () => {
+  // The defect: Number(0) >= 0 and Number(null) >= 0 are both true, so both read as BUY.
+  // decodeSide refuses them, and so must this.
+  for (const bad of [0, null, undefined, '1', '-1', 'Buy', NaN, 2]) {
+    assert.strictEqual(pj.signedQtyOf([jf(bad, 5)]), 0,
+      `side ${JSON.stringify(bad)} must contribute nothing`);
+  }
+});
+
+test('one unusable row does not lose the usable ones beside it', () => {
+  assert.strictEqual(pj.signedQtyOf([jf(1, 5), jf(null, 99), jf(-1, 2)]), 3);
+});
+
+test('it uses live-feed\'s decodeSide rather than its own copy of the rule', () => {
+  // The whole point of the fix: one rule, one place. If decodeSide ever changes, this must
+  // change with it — so assert they agree on every value that matters.
+  for (const side of [1, -1, 0, null, undefined, '1', 2]) {
+    const decoded = lfSide.decodeSide(side);
+    const signed = pj.signedQtyOf([jf(side, 5)]);
+    const expected = decoded === 'Buy' ? 5 : decoded === 'Sell' ? -5 : 0;
+    assert.strictEqual(signed, expected, `side ${JSON.stringify(side)}`);
+  }
+});
+
+test('rubbish in is still zero, not a throw', () => {
+  assert.strictEqual(pj.signedQtyOf(null), 0);
+  assert.strictEqual(pj.signedQtyOf([]), 0);
+  assert.strictEqual(pj.signedQtyOf([null, {}, { execution: null }]), 0);
+});

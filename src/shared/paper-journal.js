@@ -35,7 +35,7 @@
  * Pure: no Electron, no filesystem, no CDP, no clock of its own.
  */
 
-const { executionsToFills, sessionDateForEpoch } = require('./live-feed.js');
+const { executionsToFills, sessionDateForEpoch, decodeSide } = require('./live-feed.js');
 const { analyseFills } = require('./order-history.js');
 
 /** Bumped when the stored shape changes in a way an old file cannot be read as. */
@@ -143,14 +143,22 @@ function observe(journal, input) {
 
   let reset = null;
   if (vanished.length > 0) {
-    const openQtyAtReset = signedQtyOf(vanished.concat(
-      j.fills.filter(f => f.segment === segment && seenNow.has(f.execId))));
+    const atReset = vanished.concat(
+      j.fills.filter(f => f.segment === segment && seenNow.has(f.execId)));
+    const openQtyAtReset = signedQtyOf(atReset);
+    // GYM-SIDE-RULE: a side TradingView did not send as +1 or -1 contributes nothing, so
+    // the quantity would be quietly short. Say so — this is the one number the reset
+    // record is built from, and there is no second copy of it afterwards.
+    const refused = refusedSides(atReset);
     reset = {
       at,
       sessionDate: at == null ? null : sessionDateForEpoch(at),
       segment,
       lostFillCount: vanished.length,
       openQtyAtReset,
+      // GYM-SIDE-RULE: how many rows had a side nobody could read, so openQtyAtReset can
+      // be doubted rather than trusted blindly. Normally zero.
+      refusedSideCount: refused.length,
       balanceBefore: num(j.lastBalance),
       balanceAfter:  num(i.balance),
     };
@@ -182,12 +190,37 @@ function observe(journal, input) {
   return { journal: j, reset, added: added.length, accountChanged };
 }
 
-/** The signed quantity a set of journaled fills leaves open: + for a buy, − for a sell. */
+/**
+ * The signed quantity a set of journaled fills leaves open: + for a buy, − for a sell.
+ *
+ * **Direction is decided by `decodeSide`, which is the one rule, not a copy of it**
+ * (GYM-SIDE-RULE). This used to read `Number(e.side) >= 0 ? 1 : -1` straight off the raw
+ * execution, so a side of `0`, `null` or `"1"` counted as a BUY here while every other
+ * consumer skipped it — `decodeSide` accepts only exactly +1 or -1 and the feed drops what
+ * it refuses. The one place this number is used is `openQtyAtReset`, the quantity recorded
+ * when TradingView wipes the paper account: the moment there is no second copy of the
+ * truth and no undo, which is why a latent disagreement was worth closing.
+ *
+ * A row it cannot read contributes nothing and is reported through `refusedSides`, so a
+ * caller can log TVCM-GYM-SIDE-REFUSED rather than quietly return a smaller number.
+ */
 function signedQtyOf(rows) {
-  return (rows || []).reduce((n, r) => {
-    const e = r.execution || {};
-    return n + (Number(e.side) >= 0 ? 1 : -1) * (Number(e.qty) || 0);
-  }, 0);
+  let total = 0;
+  for (const r of (rows || [])) {
+    const e = (r && r.execution) || {};
+    const side = decodeSide(e.side);
+    if (!side) continue;
+    total += (side === 'Buy' ? 1 : -1) * (Number(e.qty) || 0);
+  }
+  return total;
+}
+
+/** The journaled fills whose side TradingView did not send as +1 or -1, so none was assumed. */
+function refusedSides(rows) {
+  return (rows || []).filter(r => {
+    const e = (r && r.execution) || {};
+    return !decodeSide(e.side);
+  });
 }
 
 /** Every session date the journal holds anything for, newest first. */
@@ -414,5 +447,5 @@ function startFresh(journal) {
 module.exports = {
   JOURNAL_VERSION, RESET_CODE, PAPER_BROKER, TRADE_ID_STRIDE,
   emptyJournal, normalise, observe, priceSession, priceAll, resetLines,
-  sessionsInJournal, startFresh, signedQtyOf, currentSegment,
+  sessionsInJournal, startFresh, signedQtyOf, refusedSides, currentSegment,
 };

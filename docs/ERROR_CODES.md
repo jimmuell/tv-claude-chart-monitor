@@ -170,6 +170,25 @@ fresh probe.
 
 Log only; it does not reach the menu bar. Latched, so a persistent fault logs once.
 
+## TVCM-GYM-SIDE-REFUSED
+
+A journaled paper fill carries a `side` TradingView did not send as `+1` or `-1`, so no
+direction was assumed and the row contributed nothing to the open quantity.
+
+Direction is decided in exactly one place — `decodeSide` in `src/shared/live-feed.js` —
+which accepts only those two values; every consumer skips what it refuses. Before
+GYM-SIDE-RULE, `paper-journal.js signedQtyOf()` used `Number(e.side) >= 0` on the raw
+execution instead, so `0`, `null` and `"1"` all counted as a BUY there while being dropped
+everywhere else.
+
+Raised where it matters: `openQtyAtReset`, the quantity recorded when TradingView wipes the
+paper account. That is the one number the reset record is built from, and afterwards there
+is no second copy of it — so a short count must be said out loud, not absorbed. The reset
+row carries `refusedSideCount` for the same reason.
+
+Log only, and expected to be zero. A non-zero count means TradingView has changed what it
+sends and the side mapping needs re-probing.
+
 ## Adding a code
 
 1. Pick `TVCM-<AREA>-<WHAT>`; keep `AREA` consistent with the table above.

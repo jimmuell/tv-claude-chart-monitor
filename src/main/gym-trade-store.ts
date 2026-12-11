@@ -26,8 +26,12 @@ const gym = sharedModule('gym-trades.js') as {
     { exit_type: string; exit_order_type: number | null; exit_bracket: number | null; exit_source: string } | null;
 };
 
-/** How a trade ended, added after the table already held rows — see addExitColumns(). */
-const EXIT_COLUMNS: Array<[string, string]> = [
+/**
+ * How a trade ended, added after the table already held rows — see addExitColumns().
+ * Exported so a test can hold it against the keys `classifyExit` returns; the two drifting
+ * apart would break an INSERT on a live write rather than in the suite (GYM-SIDE-RULE).
+ */
+export const EXIT_COLUMNS: Array<[string, string]> = [
   ['exit_type',       'TEXT'],
   ['exit_order_type', 'INTEGER'],
   ['exit_bracket',    'INTEGER'],
