@@ -182,3 +182,51 @@ test('a new fill stores the captured order fields; old fills are left alone', ()
     'a fill written before the capture existed is not rewritten');
   assert.strictEqual(old.firstSeenAt, 1, 'and keeps everything it had');
 });
+
+// ── GYM-BRACKET-FIX: the order index, and the precedence that broke it ──
+//
+// Measured live on 2026-12-11: every bracket order appears in BOTH orders() and
+// ordersHistory(), and the history copy has parentType stripped — 13 of 33 live orders
+// carry one, 0 of 100 history rows do. So an index that lets history win reports every
+// bracket as "not a bracket", which is exactly what exit_bracket did.
+
+test('an order in both lists keeps the LIVE copy, which is the one with the bracket link', () => {
+  const live = [order({ id: 'b1', type: 1, limitPrice: 7046.25, parentType: 2 })];
+  const stale = [order({ id: 'b1', type: 1, limitPrice: 7046.25 })];   // history: no parentType
+  const index = of.buildOrderTypeIndex(live, stale);
+  assert.deepStrictEqual(index.b1, { orderType: 1, parentType: 2 },
+    'history must never overwrite a live order that knows its parent');
+});
+
+test('an order only in history is still indexed, just without a parent', () => {
+  const index = of.buildOrderTypeIndex([], [order({ id: 'h1', type: 2 })]);
+  assert.deepStrictEqual(index.h1, { orderType: 2, parentType: null });
+});
+
+test('the real 2026-12-11 shape: five brackets, each in both lists', () => {
+  const ids = ['3926886270', '3926917655', '3927132962', '3927261315', '3927394356'];
+  const live = ids.map(id => order({ id, type: 1, limitPrice: 7046.25, parentType: 2 }));
+  const stale = ids.map(id => order({ id, type: 1, limitPrice: 7046.25 }));
+  const index = of.buildOrderTypeIndex(live, stale);
+  for (const id of ids) {
+    assert.strictEqual(index[id].parentType, 2, `${id} must still know it was a bracket`);
+  }
+});
+
+test('orders without a usable type are left out of the index entirely', () => {
+  const index = of.buildOrderTypeIndex(
+    [order({ id: 'ok', type: 2 }), order({ id: 'notype', type: undefined }), null],
+    [{ id: null, type: 1 }]);
+  assert.deepStrictEqual(Object.keys(index), ['ok']);
+});
+
+test('the index builder is injectable too — the page runs this exact source', () => {
+  assert.ok(of.BUILD_ORDER_TYPE_INDEX_FN.startsWith('function buildOrderTypeIndex'));
+  assert.ok(!/ORDER_FIELDS|require\(/.test(of.BUILD_ORDER_TYPE_INDEX_FN),
+    'module scope would throw once injected into the page');
+});
+
+test('rubbish in gives an empty index, never a throw', () => {
+  assert.deepStrictEqual(of.buildOrderTypeIndex(null, null), {});
+  assert.deepStrictEqual(of.buildOrderTypeIndex(undefined, undefined), {});
+});

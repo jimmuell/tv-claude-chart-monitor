@@ -31,7 +31,7 @@
 
 const { chicagoParts, nextDay, SESSION_ROLLOVER_HOUR } = require('./session-clock.js');
 const { analyseFills, DEFAULT_PER_CONTRACT_SIDE_FEE, MES_POINT_VALUE } = require('./order-history.js');
-const { ATTACH_ORDER_FIELDS_FN } = require('./order-fields.js');
+const { ATTACH_ORDER_FIELDS_FN, BUILD_ORDER_TYPE_INDEX_FN } = require('./order-fields.js');
 
 /** `_brokerId` values this build knows how to read, and the one it must refuse. */
 const BROKER_LIVE   = 'amp';
@@ -1050,20 +1050,19 @@ function liveFeedExpression() {
       // fields the live P&L path needs and strips type/status/parentType. Using the raw
       // lists also searches the whole history, not the 500-row slice shipped over the wire.
       out.executions = attachOrderFields(plainExecs, orders, hist);
-      // GYM-EXIT-TYPE: orderId -> [type, parentType] for every order TradingView can still
-      // see. This is what rescues trades closed BEFORE GYM-EXIT-CAPTURE existed — whatever
-      // is left of the 100-row window — and it costs no extra round trip because the lists
-      // are already in hand. Paper only: on AMP it would ship 650 entries nobody reads.
-      var idx = {};
-      var all = out.brokerId === 'paper' ? (orders || []).concat(hist || []) : [];
-      for (var q = 0; q < all.length; q++) {
-        var ao = all[q];
-        if (!ao || ao.id === null || ao.id === undefined) continue;
-        if (typeof ao.type !== 'number') continue;
-        idx[String(ao.id)] = { orderType: ao.type,
-          parentType: typeof ao.parentType === 'number' ? ao.parentType : null };
-      }
-      out.orderTypeIndex = idx;
+      // GYM-EXIT-TYPE: orderId -> { orderType, parentType } for every order TradingView can
+      // still see. This is what rescues trades closed BEFORE GYM-EXIT-CAPTURE existed, and
+      // it costs no extra round trip because the lists are already in hand. Paper only: on
+      // AMP it would ship 650 entries nobody reads.
+      //
+      // GYM-BRACKET-FIX: the builder is injected rather than written inline, because the
+      // inline copy got the list precedence backwards — history last — and history has
+      // parentType stripped, so every bracket read as "not a bracket". The injected
+      // function is the one the tests exercise.
+      ${BUILD_ORDER_TYPE_INDEX_FN}
+      out.orderTypeIndex = out.brokerId === 'paper'
+        ? buildOrderTypeIndex(orders, hist)
+        : {};
     } catch (e) {
       // A lookup that fails must cost the order fields, never the fills themselves.
       out.executions = plainExecs;
