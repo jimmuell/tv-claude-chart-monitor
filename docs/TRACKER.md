@@ -8,6 +8,8 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 - Each task has an ID made of a short name, e.g. `GYM-TRADE-STORE`. The prompt file is `reports/prompts/PROMPT-N.md`;
   its header and terminal line read `PROMPT N · GYM-<NAME>`.
 - Every prompt's last task: update this file — set status, date, prompt number, one-line result.
+- Tests: anything touching SQLite must pass `npm run test:all` (plain `npm test` skips the SQLite tests).
+- Split rule: building and verifying/shipping are separate tasks when together they would pass 10 minutes.
 - Status: `todo` · `doing` · `done` · `blocked` · `split`.
 
 ## Before TradingGYM work (open TVCM fixes)
@@ -21,7 +23,9 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 |---|---|---|---|---|
 | GYM-DOCS-IN-REPO | PRD + this tracker committed; CLAUDE.md points to them | — | done | Done by Claude Chat 2026-12-11 |
 | GYM-TRADE-STORE | Each closed paper trade saved as one record (entry, exit, side, size, fees, result) | 66 | done | 2026-12-11 — `gym_trades` table in its own `userData/gym.db`; 82 trades backfilled, matches priceAll to the cent on all 3 sessions |
-| GYM-EXIT-TYPE | Record how the trade ended: stop, target, closed by hand, cancelled | | todo | |
+| GYM-EXIT-PROBE | Read-only: find what TradingView data shows how a paper trade ended (stop, target, by hand) | 67 | done | 2026-12-11 — 12/12 exits classifiable from order type; must be captured at fill time (history keeps only 100 orders) |
+| GYM-EXIT-CAPTURE | Save each fill's order type, status and bracket link at the moment it fills | 68 | done | 2026-12-11 — captured in the page expression and stored on every new paper fill; live check 80/158 executions resolved (12 limit, 58 market, 10 stop), 0 invariant violations |
+| GYM-EXIT-TYPE | Label each saved trade: stop / target / by hand; older trades outside the 100-order window stay unknown | | todo | |
 | GYM-CANDLE-SNAP | Attach candles ~30 before entry to ~10 after exit | | todo | |
 | GYM-CONTEXT-SNAP | Attach AI read, patterns, nearby levels, time of day at entry | | todo | |
 | GYM-MAX-MOVE | Record how far price went against and for the trade | | todo | |

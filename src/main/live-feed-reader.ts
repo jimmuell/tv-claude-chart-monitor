@@ -10,6 +10,11 @@ import type { LiveFeedState, LiveFeedGate, ImportedSession, ImportedTrade, Impor
 // CommonJS module so it can be unit-tested without Electron or a CDP connection.
 const liveFeed = sharedModule('live-feed.js');
 const corrections = sharedModule('corrections.js');
+// GYM-EXIT-CAPTURE: the decoded order-type numbering is checked, not trusted.
+const orderFields = sharedModule('order-fields.js') as {
+  ORDER_TYPE_ODD: string;
+  suspectRows: (executions: unknown[]) => unknown[];
+};
 
 /** How often to read when nothing says otherwise. */
 const DEFAULT_POLL_MS = 5_000;
@@ -282,6 +287,14 @@ export class LiveFeedReader {
       let rawFills: any[] = [];
 
       if (paperMode && this.paperJournal) {
+        // GYM-EXIT-CAPTURE: if an order's type disagrees with its own price fields, the
+        // numbering we decoded has moved. The fill is still stored exactly as it arrived.
+        const odd = orderFields.suspectRows(payload.executions || []);
+        if (odd.length > 0) {
+          this.logOnce(orderFields.ORDER_TYPE_ODD,
+            `[live-feed] ${orderFields.ORDER_TYPE_ODD}: ${odd.length} paper order(s) whose type ` +
+            'does not match their price fields — raw values stored, exit classification suspect');
+        }
         this.paperJournal.observe('paper', {
           at,
           brokerId: payload.brokerId ?? null,

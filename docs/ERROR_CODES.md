@@ -152,6 +152,24 @@ session left no evidence at all, so the cause could not be investigated after th
 now unconditional. `TVCM_LOG_FILE` is still honoured as a *second* destination for training runs
 that want their own file.
 
+## TVCM-GYM-ORDER-TYPE-ODD
+
+A paper order's `type` does not match the price fields it carries — a limit with no
+`limitPrice`, a stop with no `stopPrice`, or a market order carrying either.
+
+The order-type numbering (1 Limit, 2 Market, 3 Stop, 4 StopLimit) was **decoded from real
+data**, not read from documentation: TradingView does not expose `window.TradingView.OrderType`.
+GYM-EXIT-PROBE measured it across 117 orders and every one agreed, but it remains inference,
+so GYM-EXIT-CAPTURE checks it on every fill rather than trusting it.
+
+Raised in `src/shared/order-fields.js` (`attachOrderFields` sets `orderTypeSuspect`) and
+logged by the live feed reader. **The raw values are stored exactly as they arrived** — the
+fill is never dropped and the number is never "corrected". Seeing this means the mapping has
+moved under us and anything that classifies exits from it should be re-checked against a
+fresh probe.
+
+Log only; it does not reach the menu bar. Latched, so a persistent fault logs once.
+
 ## Adding a code
 
 1. Pick `TVCM-<AREA>-<WHAT>`; keep `AREA` consistent with the table above.

@@ -31,6 +31,7 @@
 
 const { chicagoParts, nextDay, SESSION_ROLLOVER_HOUR } = require('./session-clock.js');
 const { analyseFills, DEFAULT_PER_CONTRACT_SIDE_FEE, MES_POINT_VALUE } = require('./order-history.js');
+const { ATTACH_ORDER_FIELDS_FN } = require('./order-fields.js');
 
 /** `_brokerId` values this build knows how to read, and the one it must refuse. */
 const BROKER_LIVE   = 'amp';
@@ -1032,12 +1033,28 @@ function liveFeedExpression() {
 
     const execs = await call('allExecutions');
     out.executionsAvailable = execs !== null;
-    out.executions = (execs || []).map(e => ({
+    const plainExecs = (execs || []).map(e => ({
       id: e.id, orderId: e.orderId, symbol: e.symbol,
       side: e.side, qty: e.qty, price: e.price, time: e.time,
       commission: e.commission == null ? null : e.commission,
       pointValue: e.pointValue,
     }));
+    // GYM-EXIT-CAPTURE: an execution carries only its orderId, so each one is matched to
+    // its order HERE, while the order is still reachable — ordersHistory() keeps 100 rows
+    // and nothing downstream has ever stored an order type. Done in the page because this
+    // is the only moment all three lists are in hand. AMP's allExecutions() is always
+    // empty, so on live this maps nothing and the live path is unchanged.
+    ${ATTACH_ORDER_FIELDS_FN}
+    try {
+      // The RAW broker rows, not out.orders/out.ordersHistory: mapOrder() keeps only the
+      // fields the live P&L path needs and strips type/status/parentType. Using the raw
+      // lists also searches the whole history, not the 500-row slice shipped over the wire.
+      out.executions = attachOrderFields(plainExecs, orders, hist);
+    } catch (e) {
+      // A lookup that fails must cost the order fields, never the fills themselves.
+      out.executions = plainExecs;
+      out.orderFieldsError = String(e && e.message ? e.message : e).slice(0, 120);
+    }
 
     // The broker's own realized figure, for the cross-check that stops a silent zero.
     const pos = await call('positions');

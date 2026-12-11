@@ -169,6 +169,10 @@ function observe(journal, input) {
     const execId = String(e.id == null ? '' : e.id);
     if (!execId || known.has(execId)) continue;
     known.add(execId);
+    // The execution is stored whole, so GYM-EXIT-CAPTURE's orderType/orderStatus/
+    // parentType ride along on every NEW fill without this file knowing about them.
+    // Fills journaled before that capture existed simply lack the fields; nothing
+    // already written is rewritten.
     added.push({ execId, segment: into, firstSeenAt: at, execution: e });
   }
   if (added.length > 0) j.fills = j.fills.concat(added);
