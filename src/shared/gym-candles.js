@@ -134,6 +134,37 @@ function windowFor(bars, entryEpochSeconds, exitEpochSeconds, options) {
   };
 }
 
+/**
+ * Whether a window is worth writing down (GYM-CANDLE-EMPTY).
+ *
+ * A window with NO bars is not. `trade_key` is the snapshot table's primary key, so the
+ * row would be permanent and would use up the trade's one slot for a window containing
+ * nothing — and a later task that fills old windows from another data source would find
+ * the slot already taken. A PARTIAL window is worth storing: some bars beat none, and it
+ * carries its own reason.
+ */
+function worthStoring(window) {
+  return !!(window && Array.isArray(window.bars) && window.bars.length > 0);
+}
+
+/**
+ * Whether the chart still reaches back far enough to see a moment at all.
+ *
+ * Cheap enough to ask before building a window, which is what stops an unreachable trade
+ * being re-examined every five seconds for the rest of the session. A time NEWER than the
+ * chart is not out of reach — the chart has simply not run on yet, and it will.
+ */
+function withinChartReach(bars, epochSeconds) {
+  const rows = (Array.isArray(bars) ? bars : []).filter(b => b && Number.isFinite(Number(b.time)));
+  if (rows.length === 0) return false;
+  if (epochSeconds === null || epochSeconds === undefined) return false;
+  const t = Number(epochSeconds);
+  if (!Number.isFinite(t)) return false;
+  let oldest = Number(rows[0].time);
+  for (const b of rows) { const v = Number(b.time); if (v < oldest) oldest = v; }
+  return t >= oldest;
+}
+
 /** Only the fields a stored bar needs, so a snapshot cannot carry anything unexpected. */
 function slimBar(b) {
   return {
@@ -163,4 +194,5 @@ function snapshotRow(tradeKey, timeframe, window) {
 module.exports = {
   BARS_BEFORE, BARS_AFTER, EXPECTED_TIMEFRAME,
   barSeconds, stampToEpochSeconds, readyToSnapshot, windowFor, slimBar, snapshotRow,
+  worthStoring, withinChartReach,
 };

@@ -30,6 +30,7 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 | GYM-FEED-SWEEP | Read-only: find any more 'same rule written twice' bugs in the live feed before adding candles | 71 | done | 2026-12-11 — one real issue (side rule at paper reset), not losing data; nothing blocks candles |
 | GYM-SIDE-RULE | One buy/sell rule everywhere (protects paper resets) + missing exit-column test | 72 | done | 2026-12-11 — signedQtyOf now uses decodeSide and skips what it refuses (side 0/null no longer counts as a buy); reset rows carry refusedSideCount; EXIT_COLUMNS ↔ classifyExit test added |
 | GYM-CANDLE-SNAP | Attach candles ~30 before entry to ~10 after exit | 73 | done | 2026-12-11 — gym_trade_candles in gym.db; snapshots ride the feed tick once a trade is 10 bars old. Live: 12 saved, 0 partial, 525 bars, OHLC spot-check 3/3 exact. Backfill of the 80 older trades left to run on its own |
+| GYM-CANDLE-EMPTY | Stop saving empty candle snapshots for old trades | 74 | done | 2026-12-11 — a 0-bar window writes nothing and the trade keeps its slot; unreachable trades remembered for the session. Cleanup also runs at startup, because the running build keeps writing them until TVCM is restarted (Jim was short 5, so no restart) |
 | GYM-CONTEXT-SNAP | Attach AI read, patterns, nearby levels, time of day at entry | | todo | |
 | GYM-MAX-MOVE | Record how far price went against and for the trade | | todo | |
 | GYM-SETUP-LIST | Setup list in settings (starts with "Trend pullback, 1-min") | | todo | |

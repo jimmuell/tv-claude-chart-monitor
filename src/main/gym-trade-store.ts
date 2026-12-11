@@ -122,6 +122,7 @@ export class GymTradeStore {
     this.db.exec(CREATE_GYM_TRADES);
     this.db.exec(CREATE_GYM_TRADE_CANDLES);
     this.addExitColumns();
+    this.clearEmptyCandleSnapshots();
   }
 
   /**
@@ -234,6 +235,19 @@ export class GymTradeStore {
              SUM(contracts)        AS contracts
       FROM gym_trades GROUP BY session_date ORDER BY session_date
     `).all() as Array<{ session_date: string; trades: number; gross: number; fees: number; net: number; contracts: number }>;
+  }
+
+  /**
+   * Drops candle snapshots that contain no bars (GYM-CANDLE-EMPTY).
+   *
+   * Runs at startup because this build never writes one, so anything found was left by an
+   * older build — and the row is permanent, so it would use up the trade's one slot for a
+   * window containing nothing. Self-healing on purpose: the fix cannot take effect until
+   * TVCM restarts, and by then the old build will have written more.
+   */
+  private clearEmptyCandleSnapshots(): void {
+    const removed = this.db.prepare('DELETE FROM gym_trade_candles WHERE bar_count = 0').run().changes;
+    if (removed > 0) console.log(`[gym-candles] cleared ${removed} empty snapshot(s) left by an older build`);
   }
 
   /**

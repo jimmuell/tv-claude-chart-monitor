@@ -198,3 +198,54 @@ test('a stamp that is not a stamp gives null', () => {
     assert.strictEqual(gc.stampToEpochSeconds(bad), null, JSON.stringify(bad));
   }
 });
+
+// ── GYM-CANDLE-EMPTY: an unreachable window stores NOTHING ─────────────
+//
+// GYM-CANDLE-SNAP stored a 0-bar row for any trade older than the ~400 bars the chart
+// holds. The row is permanent (trade_key is the PRIMARY KEY), so it used up the trade's one
+// snapshot slot for a window that contains nothing — and a later task that fills those
+// windows from another data source would find the slot already taken.
+
+test('a window with no bars is not worth storing, and says so', () => {
+  const all = bars(T0, 50);
+  const w = gc.windowFor(all, T0 - 86_400, T0 - 86_000);   // older than the whole chart
+  assert.strictEqual(w.bars.length, 0);
+  assert.strictEqual(gc.worthStoring(w), false, 'nothing to store, so leave the slot free');
+});
+
+test('a partial window IS worth storing — some bars beat none', () => {
+  const all = bars(T0, 12);
+  const w = gc.windowFor(all, all[2].time, all[9].time);
+  assert.strictEqual(w.partial, true);
+  assert.ok(w.bars.length > 0);
+  assert.strictEqual(gc.worthStoring(w), true);
+});
+
+test('a full window is worth storing', () => {
+  const all = bars(T0, 100);
+  assert.strictEqual(gc.worthStoring(gc.windowFor(all, all[50].time, all[55].time)), true);
+});
+
+test('nothing at all is not worth storing, and never a throw', () => {
+  for (const bad of [null, undefined, {}, { bars: null }, { bars: [] }]) {
+    assert.strictEqual(gc.worthStoring(bad), false, JSON.stringify(bad));
+  }
+});
+
+// ── and the chart's reach, so an unreachable trade is skipped cheaply ───
+
+test('a trade older than the oldest bar on the chart is out of reach', () => {
+  const all = bars(T0, 400);
+  assert.strictEqual(gc.withinChartReach(all, T0 - 60), false, 'one bar before the chart starts');
+  assert.strictEqual(gc.withinChartReach(all, T0), true, 'the very first bar is in reach');
+  assert.strictEqual(gc.withinChartReach(all, all[200].time), true);
+  assert.strictEqual(gc.withinChartReach(all, all[399].time + 600), true,
+    'a time after the newest bar is not out of REACH — the chart simply has not run on yet');
+});
+
+test('reach is unknowable with no bars, so nothing is declared out of it', () => {
+  for (const bad of [null, undefined, [], [null]]) {
+    assert.strictEqual(gc.withinChartReach(bad, T0), false, JSON.stringify(bad));
+  }
+  assert.strictEqual(gc.withinChartReach(bars(T0, 10), null), false);
+});

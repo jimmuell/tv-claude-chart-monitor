@@ -154,6 +154,8 @@ const gymCandles = sharedModule('gym-candles.js') as {
   readyToSnapshot: (exit: number | null, now: number, timeframe: string | null) => boolean;
   windowFor: (bars: unknown[], entry: number | null, exit: number | null, opts?: unknown) =>
     { bars: unknown[]; partial: boolean; reason: string | null };
+  worthStoring: (window: unknown) => boolean;
+  withinChartReach: (bars: unknown[], epochSeconds: number | null) => boolean;
   snapshotRow: (tradeKey: string, timeframe: string | null, window: unknown) => Record<string, unknown>;
 };
 let pnlWindow:       BrowserWindow | null = null;
@@ -1274,6 +1276,10 @@ function recordClosedPaperTrades(): void {
  * pass, newest first, because the whole point is that this runs on a timer and a trade
  * that is not ready this minute will be ready in ten.
  */
+const unreachableTrades = new Set<string>();
+/** How many unreachable trades have been reported, so the count logs on change only. */
+let unreachableSaid = 0;
+
 async function snapshotTradeCandles(): Promise<void> {
   if (!gymTrades) return;
   try {
@@ -1283,16 +1289,34 @@ async function snapshotTradeCandles(): Promise<void> {
     if (!peek || !Array.isArray(peek.candles) || peek.candles.length === 0) return;
     const nowSecs = Math.floor(Date.now() / 1000);
     for (const t of pending) {
+      if (unreachableTrades.has(t.trade_key)) continue;
       const entry = gymCandles.stampToEpochSeconds(t.entry_time);
       const exit  = gymCandles.stampToEpochSeconds(t.exit_time);
       if (!gymCandles.readyToSnapshot(exit, nowSecs, peek.timeframe)) continue;
+      // GYM-CANDLE-EMPTY: a trade the chart no longer reaches gets NO row — the slot stays
+      // free for a later task that can fill it from another source. Remembered for the
+      // session so the same unreachable trade is not re-examined every five seconds; the
+      // set is dropped on restart, when the chart may hold different bars.
+      if (!gymCandles.withinChartReach(peek.candles, entry)) {
+        unreachableTrades.add(t.trade_key);
+        continue;
+      }
       const window = gymCandles.windowFor(peek.candles, entry, exit);
+      if (!gymCandles.worthStoring(window)) {
+        unreachableTrades.add(t.trade_key);
+        continue;
+      }
       const row = gymCandles.snapshotRow(t.trade_key, peek.timeframe, window);
       if (gymTrades.saveCandles(row) > 0) {
         console.log(`[gym-candles] saved ${row.bar_count} bar(s) for ${t.exit_time}` +
           `${row.partial ? ` — partial: ${row.partial_reason}` : ''}`);
       }
       return;   // one per pass; the next tick takes the next
+    }
+    if (unreachableTrades.size > 0 && unreachableTrades.size !== unreachableSaid) {
+      unreachableSaid = unreachableTrades.size;
+      console.log(`[gym-candles] ${unreachableTrades.size} trade(s) are older than the chart ` +
+        'reaches — left unsnapshotted so the slot stays free');
     }
   } catch (err) {
     // A missing snapshot must never stop the feed or the trading.

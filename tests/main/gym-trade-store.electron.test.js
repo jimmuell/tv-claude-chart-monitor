@@ -396,3 +396,88 @@ test('candlesFor a trade with no snapshot is null, not an empty shell', () => {
   assert.strictEqual(store.candlesFor('nope'), null);
   store.close();
 });
+
+// ── GYM-CANDLE-EMPTY: an unreachable trade keeps its slot free ──────────
+
+test('a 0-bar window writes no row, so the trade stays available for a later source', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+
+  // The chart no longer reaches this trade.
+  const all = barsFrom(1796900000 - (1796900000 % 60), 50);
+  const w = gcLib.windowFor(all, 1796900000 - 86_400, 1796900000 - 86_000);
+  assert.strictEqual(w.bars.length, 0);
+  assert.strictEqual(gcLib.worthStoring(w), false);
+
+  // The capture must not call saveCandles at all — but prove the guard end to end by
+  // asserting the slot is still open afterwards.
+  if (gcLib.worthStoring(w)) store.saveCandles(gcLib.snapshotRow(key, '1', w));
+  assert.strictEqual(store.candleCounts().snapshots, 0, 'nothing stored');
+  assert.strictEqual(store.tradesWithoutCandles().length, 1,
+    'the trade is still offered, so a later task can fill it');
+  store.close();
+});
+
+test('a partial window still takes its slot, marked partial', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  const few = barsFrom(1796900000 - (1796900000 % 60), 12);
+  const w = gcLib.windowFor(few, few[2].time, few[9].time);
+  assert.strictEqual(gcLib.worthStoring(w), true);
+  store.saveCandles(gcLib.snapshotRow(key, '1', w));
+  const c = store.candleCounts();
+  assert.strictEqual(c.snapshots, 1);
+  assert.strictEqual(c.partial, 1);
+  assert.strictEqual(store.tradesWithoutCandles().length, 0);
+  store.close();
+});
+
+test('no empty row can survive the cleanup query the fix ships with', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [
+    trade({ orderIds: ['a', 'b'] }),
+    trade({ orderIds: ['c', 'd'], closeTime: '2026-12-09 09:00:00' }),
+  ] }, 'acct');
+  const keys = store.all().map(r => r.trade_key);
+  const all = barsFrom(1796900000 - (1796900000 % 60), 100);
+  // One good row, one empty row as the old build would have written.
+  store.saveCandles(gcLib.snapshotRow(keys[0], '1', gcLib.windowFor(all, all[50].time, all[55].time)));
+  store.saveCandles(gcLib.snapshotRow(keys[1], '1', { bars: [], partial: true, reason: 'x' }));
+  assert.strictEqual(store.candleCounts().snapshots, 2);
+
+  const removed = store.database.prepare('DELETE FROM gym_trade_candles WHERE bar_count = 0').run().changes;
+  assert.strictEqual(removed, 1);
+  const after = store.candleCounts();
+  assert.strictEqual(after.snapshots, 1, 'only the empty one went');
+  assert.strictEqual(after.bars, 46, 'the real window is untouched');
+  store.close();
+});
+
+test('empty snapshots left by an older build are cleared when the store opens', () => {
+  const dir = tmpDir();
+  const first = new GymTradeStore(dir);
+  first.save({ trades: [
+    trade({ orderIds: ['a', 'b'] }),
+    trade({ orderIds: ['c', 'd'], closeTime: '2026-12-09 09:00:00' }),
+  ] }, 'acct');
+  const keys = first.all().map(r => r.trade_key);
+  const all = barsFrom(1796900000 - (1796900000 % 60), 100);
+  first.saveCandles(gcLib.snapshotRow(keys[0], '1', gcLib.windowFor(all, all[50].time, all[55].time)));
+  first.saveCandles(gcLib.snapshotRow(keys[1], '1', { bars: [], partial: true, reason: 'old build' }));
+  assert.strictEqual(first.candleCounts().snapshots, 2);
+  first.close();
+
+  // A restart on the fixed build sweeps the empty one and keeps the real one.
+  const second = new GymTradeStore(dir);
+  const c = second.candleCounts();
+  assert.strictEqual(c.snapshots, 1);
+  assert.strictEqual(c.bars, 46, 'the real window is untouched');
+  assert.strictEqual(second.tradesWithoutCandles().length, 1, 'and that trade is offered again');
+  assert.strictEqual(second.count(), 2, 'gym_trades is not affected');
+  second.close();
+});
