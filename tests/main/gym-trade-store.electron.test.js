@@ -156,3 +156,119 @@ test('nothing to save is not an error', () => {
   }
   store.close();
 });
+
+// ── GYM-EXIT-TYPE: the label, and the migration that must not lose rows ──
+
+test('the exit columns are added to a table that already has rows, losing none', () => {
+  const dir = tmpDir();
+  // A store from before GYM-EXIT-TYPE: write rows, then drop the columns to simulate it.
+  const first = new GymTradeStore(dir);
+  first.save({ trades: [trade({ orderIds: ['a1', 'a2'] }), trade({ orderIds: ['b1', 'b2'] })] }, 'acct');
+  first.database.exec('ALTER TABLE gym_trades DROP COLUMN exit_type');
+  first.database.exec('ALTER TABLE gym_trades DROP COLUMN exit_order_type');
+  first.database.exec('ALTER TABLE gym_trades DROP COLUMN exit_bracket');
+  first.database.exec('ALTER TABLE gym_trades DROP COLUMN exit_source');
+  first.close();
+
+  const second = new GymTradeStore(dir);
+  assert.strictEqual(second.count(), 2, 'the rows must survive the migration');
+  const cols = new Set(second.database.prepare('PRAGMA table_info(gym_trades)').all().map(c => c.name));
+  for (const c of ['exit_type', 'exit_order_type', 'exit_bracket', 'exit_source']) {
+    assert.ok(cols.has(c), `${c} must exist`);
+  }
+  assert.strictEqual(second.all()[0].exit_type, null, 'and start unlabelled');
+  assert.strictEqual(second.all()[0].gross_pnl, 143.75, 'with everything else intact');
+  second.close();
+});
+
+test('a trade saved now is labelled from the fill it was captured with', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const priced = { trades: [trade({ orderIds: ['e1', 'c1'] })] };
+  store.save(priced, 'acct', { journal: { c1: { orderType: 1, parentType: 2 } } });
+  const [row] = store.all();
+  assert.strictEqual(row.exit_type, 'target');
+  assert.strictEqual(row.exit_order_type, 1);
+  assert.strictEqual(row.exit_bracket, 1);
+  assert.strictEqual(row.exit_source, 'journal');
+  store.close();
+});
+
+test('an older trade is rescued from the live window, and marked as such', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const priced = { trades: [trade({ orderIds: ['e1', 'c1'] })] };
+  // Saved before anything could be consulted — this is the startup backfill, and it must
+  // leave the row UNLABELLED rather than writing a verdict it has no evidence for.
+  store.save(priced, 'acct');
+  assert.strictEqual(store.all()[0].exit_type, null,
+    'no window consulted yet, so no conclusion — the 2026-12-11 bug froze 87 rows here');
+
+  // Once the feed has read, the window answers and the row is labelled.
+  const n = store.relabel(priced, 'acct', { live: { c1: { orderType: 3, parentType: null } } });
+  assert.strictEqual(n, 1);
+  assert.strictEqual(store.all()[0].exit_type, 'stop');
+  assert.strictEqual(store.all()[0].exit_source, 'live_window');
+  store.close();
+});
+
+test('a trade left NULL is labelled by relabel, from the live window', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  // Simulate a row written before this feature: clear its label.
+  store.database.exec("UPDATE gym_trades SET exit_type=NULL, exit_source=NULL");
+  const n = store.relabel({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct',
+    { live: { c1: { orderType: 3, parentType: null } } });
+  assert.strictEqual(n, 1);
+  const [row] = store.all();
+  assert.strictEqual(row.exit_type, 'stop');
+  assert.strictEqual(row.exit_source, 'live_window');
+  store.close();
+});
+
+test('re-running relabel never changes a row already labelled', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const priced = { trades: [trade({ orderIds: ['e1', 'c1'] })] };
+  store.save(priced, 'acct', { journal: { c1: { orderType: 2 } } });
+  assert.strictEqual(store.all()[0].exit_type, 'by_hand');
+  // The live window now disagrees — the stored label must stand.
+  const n = store.relabel(priced, 'acct', { live: { c1: { orderType: 1, parentType: 2 } } });
+  assert.strictEqual(n, 0);
+  assert.strictEqual(store.all()[0].exit_type, 'by_hand', 'evidence from fill time is not revised');
+  store.close();
+});
+
+test('a closing order nobody can find stays unknown', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'gone'] })] }, 'acct',
+    { journal: { other: { orderType: 1 } }, live: { another: { orderType: 2 } } });
+  const [row] = store.all();
+  assert.strictEqual(row.exit_type, 'unknown');
+  assert.strictEqual(row.exit_order_type, null);
+  assert.strictEqual(row.exit_bracket, null);
+  assert.strictEqual(row.exit_source, 'none');
+  store.close();
+});
+
+test('exitCounts groups by type and source', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [
+    trade({ orderIds: ['a', 'm1'] }), trade({ orderIds: ['b', 'm2'] }),
+    trade({ orderIds: ['c', 'l1'] }), trade({ orderIds: ['d', 'x'] }),
+  ] }, 'acct', {
+    journal: { m1: { orderType: 2 }, m2: { orderType: 2 }, l1: { orderType: 1, parentType: 2 } },
+    // A real window that simply does not hold 'x' — which is what makes "unknown" a
+    // conclusion rather than an absence of one.
+    live: { somethingElse: { orderType: 2 } },
+  });
+  const counts = store.exitCounts();
+  const find = (t) => counts.find(c => c.exit_type === t);
+  assert.strictEqual(find('by_hand').trades, 2);
+  assert.strictEqual(find('target').trades, 1);
+  assert.strictEqual(find('unknown').trades, 1);
+  store.close();
+});

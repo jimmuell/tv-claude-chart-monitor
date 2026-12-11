@@ -129,3 +129,127 @@ test('the column list and a row agree, so the insert cannot drift from the table
   const row = gym.toRow(trade(), 'acct', 0);
   assert.deepStrictEqual(Object.keys(row).sort(), gym.COLUMNS.slice().sort());
 });
+
+// ── GYM-EXIT-TYPE: how the trade ended ─────────────────────────────────
+//
+// The label is the ORDER TYPE of the closing execution — Market means Jim pressed the
+// button, Stop means the stop did it, Limit means price reached his target. "unknown" is
+// a real answer: 78 of 158 executions were already past TradingView's 100-order window
+// when this was built, and a guess dressed as a label is worse than an honest blank.
+
+const withIds = (ids, over) => trade({ orderIds: ids, ...over });
+
+test('a market close is by hand', () => {
+  const out = gym.classifyExit({ orderType: 2, parentType: null });
+  assert.strictEqual(out.exit_type, 'by_hand');
+  assert.strictEqual(out.exit_order_type, 2);
+  assert.strictEqual(out.exit_bracket, 0);
+  assert.strictEqual(out.exit_source, 'journal');
+});
+
+test('a stop close is a stop, whether plain or stop-limit', () => {
+  for (const t of [3, 4]) {
+    assert.strictEqual(gym.classifyExit({ orderType: t }).exit_type, 'stop', `type ${t}`);
+  }
+});
+
+test('a limit close is a target, and a position-attached one is a bracket', () => {
+  const plain = gym.classifyExit({ orderType: 1, parentType: null });
+  assert.strictEqual(plain.exit_type, 'target');
+  assert.strictEqual(plain.exit_bracket, 0);
+  const bracket = gym.classifyExit({ orderType: 1, parentType: 2 });
+  assert.strictEqual(bracket.exit_type, 'target');
+  assert.strictEqual(bracket.exit_bracket, 1, 'parentType 2 means attached to the position');
+});
+
+test('no order data is unknown, with no bracket claim and no source', () => {
+  for (const bad of [null, undefined, {}, { orderType: null }, { orderType: 'market' }]) {
+    const out = gym.classifyExit(bad);
+    assert.strictEqual(out.exit_type, 'unknown', JSON.stringify(bad));
+    assert.strictEqual(out.exit_order_type, null);
+    assert.strictEqual(out.exit_bracket, null, 'an unknown exit must not claim it was a bracket');
+    assert.strictEqual(out.exit_source, 'none');
+  }
+});
+
+test('an order type nobody has seen is unknown, not quietly bucketed', () => {
+  const out = gym.classifyExit({ orderType: 9 });
+  assert.strictEqual(out.exit_type, 'unknown');
+  assert.strictEqual(out.exit_order_type, 9, 'the raw number is still kept for the audit');
+});
+
+test('the closing order is the last one the trade touched', () => {
+  assert.strictEqual(gym.closingOrderId(withIds(['a', 'b', 'c'])), 'c');
+  assert.strictEqual(gym.closingOrderId(withIds(['only'])), 'only');
+  assert.strictEqual(gym.closingOrderId(withIds([])), null);
+  assert.strictEqual(gym.closingOrderId(null), null);
+});
+
+test('the journal index holds only fills that actually carry a type', () => {
+  const index = gym.orderFieldsFromJournal({ fills: [
+    { execution: { orderId: 'new', orderType: 1, parentType: 2 } },
+    { execution: { orderId: 'old' } },                       // captured before the feature
+    { execution: { orderId: 'nulltype', orderType: null } },
+    { execution: { orderId: null, orderType: 2 } },
+  ] });
+  assert.deepStrictEqual(Object.keys(index), ['new']);
+  assert.deepStrictEqual(index.new, { orderType: 1, parentType: 2 });
+  assert.deepStrictEqual(gym.orderFieldsFromJournal(null), {});
+});
+
+test('the journal is preferred, and the live window rescues what it cannot answer', () => {
+  const journal = { c1: { orderType: 2, parentType: null } };
+  const live    = { c1: { orderType: 1, parentType: 2 }, c2: { orderType: 3, parentType: null } };
+
+  const fromJournal = gym.exitFor(withIds(['e1', 'c1']), journal, live);
+  assert.strictEqual(fromJournal.exit_type, 'by_hand');
+  assert.strictEqual(fromJournal.exit_source, 'journal', 'what was stored at fill time wins');
+
+  const rescued = gym.exitFor(withIds(['e2', 'c2']), journal, live);
+  assert.strictEqual(rescued.exit_type, 'stop');
+  assert.strictEqual(rescued.exit_source, 'live_window', 'this is the 100-order window being used');
+
+  const gone = gym.exitFor(withIds(['e3', 'c3']), journal, live);
+  assert.strictEqual(gone.exit_type, 'unknown');
+  assert.strictEqual(gone.exit_source, 'none');
+});
+
+test("today's twelve exits label the way the probe read them by hand", () => {
+  // GYM-EXIT-PROBE classified 2026-12-11's exits from the same two fields. Same inputs,
+  // same answers — this is the probe's table turned into an assertion.
+  const live = {
+    m1: { orderType: 2, parentType: null }, m2: { orderType: 2, parentType: null },
+    m3: { orderType: 2, parentType: null }, m4: { orderType: 2, parentType: null },
+    m5: { orderType: 2, parentType: null },
+    l1: { orderType: 1, parentType: null }, l2: { orderType: 1, parentType: null },
+    l3: { orderType: 1, parentType: null },
+    b1: { orderType: 1, parentType: 2 }, b2: { orderType: 1, parentType: 2 },
+    b3: { orderType: 1, parentType: 2 }, b4: { orderType: 1, parentType: 2 },
+  };
+  const labels = Object.keys(live).map(id => gym.exitFor(withIds(['open', id]), null, live));
+  const byType = labels.reduce((m, l) => { m[l.exit_type] = (m[l.exit_type] || 0) + 1; return m; }, {});
+  assert.deepStrictEqual(byType, { by_hand: 5, target: 7 });
+  assert.strictEqual(labels.filter(l => l.exit_bracket === 1).length, 4);
+  assert.strictEqual(labels.filter(l => l.exit_type === 'stop').length, 0,
+    'no stop exits that morning, and none must be invented');
+});
+
+test('with nothing consulted a trade is left UNLABELLED, not called unknown', () => {
+  // The 2026-12-11 bug: the startup backfill ran before the live feed's first read, both
+  // indexes were empty, and all 87 rows were written "unknown". A label is never revised,
+  // so that froze every one of them wrong. "Unknown" is a conclusion — it means a window
+  // was looked at and did not hold the order — so with no window there is no conclusion.
+  assert.strictEqual(gym.exitFor(withIds(['e', 'c']), null, null), null);
+  assert.strictEqual(gym.exitFor(withIds(['e', 'c']), {}, {}), null);
+  assert.strictEqual(gym.exitFor(withIds(['e', 'c']), {}, null), null);
+});
+
+test('with a window that genuinely lacks the order, unknown IS the answer', () => {
+  const out = gym.exitFor(withIds(['e', 'gone']), null, { somethingElse: { orderType: 2 } });
+  assert.strictEqual(out.exit_type, 'unknown');
+  assert.strictEqual(out.exit_source, 'none');
+});
+
+test('a trade with no closing order id is never labelled from a window it is not in', () => {
+  assert.strictEqual(gym.exitFor(withIds([]), null, { a: { orderType: 2 } }), null);
+});

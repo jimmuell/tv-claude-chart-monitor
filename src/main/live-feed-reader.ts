@@ -59,6 +59,7 @@ export function emptyLiveFeedState(mode: 'live' | 'paper'): LiveFeedState {
     reason: null, switchHint: null, session: null, fallbackSession: null, currentSession: null,
     source: null, brokerProfit: null, brokerQty: null, positionMismatch: null, crossCheck: null,
     suggestion: null, appliedCorrections: [], correctionsWithheld: [], correctionsSuperseded: [],
+    orderTypeIndex: null,
     executionCount: 0, fillCount: 0, skippedCount: 0, openPositionCount: null,
     readAt: null, lastAttemptAt: null, errorCode: null, errorMessage: null, warn: false,
   };
@@ -483,6 +484,8 @@ export class LiveFeedReader {
           : null,
         suggestion,
         appliedCorrections: corrected.appliedIds,
+        // GYM-EXIT-TYPE: what TradingView can still tell us about older orders.
+        orderTypeIndex: payload.orderTypeIndex ?? null,
         // TVCM-66: a refusal must be visible, not just logged.
         correctionsWithheld:   corrected.withheld   ?? [],
         correctionsSuperseded: corrected.superseded ?? [],

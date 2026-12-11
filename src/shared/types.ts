@@ -637,6 +637,8 @@ export interface LiveFeedState {
   suggestion:        MissingFillSuggestion | null;
   /** Ids of the corrections included in this reading's numbers. */
   appliedCorrections: string[];
+  /** GYM-EXIT-TYPE (paper only): orderId -> order type/parentType, for labelling old trades. */
+  orderTypeIndex?: Record<string, { orderType: number; parentType: number | null }> | null;
   /** TVCM-66: corrections the rules refused, so the Add button can say which rule. */
   correctionsWithheld?:   string[];
   correctionsSuperseded?: string[];

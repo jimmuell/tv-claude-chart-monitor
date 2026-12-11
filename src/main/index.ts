@@ -143,6 +143,10 @@ let ledgerStore:      DailyLedgerStore | null = null;
 let paperJournal:     PaperJournalStore | null = null;
 // GYM-TRADE-STORE: the permanent record every later TradingGYM feature reads from.
 let gymTrades:        GymTradeStore     | null = null;
+// GYM-EXIT-TYPE: the pure half — turning a closing order into "stop / target / by hand".
+const gymTradesLib = sharedModule('gym-trades.js') as {
+  orderFieldsFromJournal: (journal: unknown) => Record<string, unknown>;
+};
 let pnlWindow:       BrowserWindow | null = null;
 let trayTitleTimer:  ReturnType<typeof setInterval> | null = null;
 /** TVCM-61: keeps the mode strip's clock honest and expires the off-hours switch. */
@@ -1235,8 +1239,17 @@ function recordClosedPaperTrades(): void {
     }) as { trades?: unknown[]; account?: unknown };
     // The account id comes off the journal itself, so a row always says whose trade it was.
     const journal = paperJournal.get('paper') as { account?: unknown };
-    const added = gymTrades.save(priced, journal?.account ?? null);
+    // GYM-EXIT-TYPE: two sources for "how did it end", best first. The journal holds what
+    // GYM-EXIT-CAPTURE stored on each fill; the live window is whatever TradingView can
+    // still see, which is the only way to label trades closed before that capture existed.
+    const indexes = {
+      journal: gymTradesLib.orderFieldsFromJournal(journal),
+      live:    liveFeed?.getState().orderTypeIndex ?? null,
+    };
+    const added = gymTrades.save(priced, journal?.account ?? null, indexes);
     if (added > 0) console.log(`[gym-trades] recorded ${added} closed paper trade(s)`);
+    const labelled = gymTrades.relabel(priced, journal?.account ?? null, indexes);
+    if (labelled > 0) console.log(`[gym-trades] labelled ${labelled} trade(s) by how they ended`);
   } catch (err) {
     // A coaching record that cannot be written must never stop the app trading.
     console.error('[gym-trades] could not record closed paper trades —', (err as Error).message);

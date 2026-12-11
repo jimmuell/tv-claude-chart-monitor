@@ -108,4 +108,101 @@ function rowsFrom(priced, account) {
   return rows;
 }
 
-module.exports = { COLUMNS, tradeKey, isClosed, toRow, rowsFrom, round2 };
+// ---------------------------------------------------------------------------
+// GYM-EXIT-TYPE — how the trade ended
+// ---------------------------------------------------------------------------
+
+/**
+ * The four answers, and they are the only four. "unknown" is a real answer and is used
+ * whenever the closing order cannot be found: GYM-EXIT-PROBE measured that 78 of 158
+ * executions were already past TradingView's 100-order window, and a guess dressed as a
+ * label is worse than an honest blank.
+ */
+const EXIT_TYPES = ['by_hand', 'stop', 'target', 'unknown'];
+
+/** Where a label's evidence came from. */
+const EXIT_SOURCES = ['journal', 'live_window', 'none'];
+
+/**
+ * How a trade ended, from the ORDER TYPE of its closing execution.
+ *
+ * Market means Jim pressed the button himself; Stop and StopLimit mean the stop did it;
+ * Limit means price reached his target. `parentType === 2` says the order was attached to
+ * the position — a bracket leg — which is recorded beside the type rather than folded into
+ * it, because "target" and "bracket target" are the same outcome reached two ways.
+ */
+function classifyExit(fields, source) {
+  const f = fields || {};
+  const type = typeof f.orderType === 'number' ? f.orderType : null;
+  // With the order in hand, an absent parentType means it was NOT attached to the
+  // position — a real "not a bracket", not an absence of knowledge. Null is reserved for
+  // the case where the order itself could not be found.
+  const bracket = f.parentType === 2 ? 1 : 0;
+  let exitType = 'unknown';
+  if (type === 2) exitType = 'by_hand';
+  else if (type === 3 || type === 4) exitType = 'stop';
+  else if (type === 1) exitType = 'target';
+  return {
+    exit_type: exitType,
+    exit_order_type: type,
+    exit_bracket: exitType === 'unknown' ? null : bracket,
+    exit_source: exitType === 'unknown' ? 'none' : (source || 'journal'),
+  };
+}
+
+/** The order that closed the trade — always the last one it touched (measured 87 of 87). */
+function closingOrderId(trade) {
+  const ids = trade && Array.isArray(trade.orderIds) ? trade.orderIds.filter(Boolean) : [];
+  return ids.length ? String(ids[ids.length - 1]) : null;
+}
+
+/**
+ * orderId -> the order fields GYM-EXIT-CAPTURE stored on the fill, built from a paper
+ * journal. Only fills that actually carry a type are indexed, so a fill written before
+ * the capture existed does not masquerade as an answer.
+ */
+function orderFieldsFromJournal(journal) {
+  const index = {};
+  const fills = journal && Array.isArray(journal.fills) ? journal.fills : [];
+  for (const f of fills) {
+    const e = f && f.execution;
+    if (!e || e.orderId === null || e.orderId === undefined) continue;
+    if (typeof e.orderType !== 'number') continue;
+    index[String(e.orderId)] = {
+      orderType: e.orderType,
+      parentType: typeof e.parentType === 'number' ? e.parentType : null,
+    };
+  }
+  return index;
+}
+
+/**
+ * The label for one trade, preferring what was stored on the fill and falling back to what
+ * TradingView can still see. Returns `unknown` rather than guessing when neither answers.
+ */
+function exitFor(trade, journalIndex, liveIndex) {
+  const id = closingOrderId(trade);
+  const stored = id && journalIndex ? journalIndex[id] : null;
+  if (stored) return classifyExit(stored, 'journal');
+  const live = id && liveIndex ? liveIndex[id] : null;
+  if (live) return classifyExit(live, 'live_window');
+  // NOTHING was consulted, so nothing is known yet — and "unknown" is a conclusion, not a
+  // shrug. Returning null leaves the row unlabelled so a later pass can still answer it.
+  //
+  // This is not hypothetical: on 2026-12-11 the startup backfill ran before the live feed
+  // had made its first read, both indexes were empty, and all 87 rows were written
+  // "unknown". Because a label is never revised, that froze every one of them wrong.
+  // A trade is only unknown once a live window has been looked at and did not hold it.
+  if (!id || !hasEntries(liveIndex)) return null;
+  return classifyExit(null);
+}
+
+/** Whether an index was actually supplied with something in it. */
+function hasEntries(index) {
+  return !!index && typeof index === 'object' && Object.keys(index).length > 0;
+}
+
+module.exports = {
+  COLUMNS, tradeKey, isClosed, toRow, rowsFrom, round2,
+  EXIT_TYPES, EXIT_SOURCES, classifyExit, closingOrderId, orderFieldsFromJournal, exitFor, hasEntries,
+};

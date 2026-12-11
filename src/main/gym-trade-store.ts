@@ -20,7 +20,19 @@ const gym = sharedModule('gym-trades.js') as {
   COLUMNS: string[];
   rowsFrom: (priced: unknown, account: unknown) => Array<Record<string, unknown>>;
   tradeKey: (trade: unknown, account: unknown, segment: unknown) => string;
+  isClosed: (trade: unknown) => boolean;
+  closingOrderId: (trade: unknown) => string | null;
+  exitFor: (trade: unknown, journalIndex: unknown, liveIndex: unknown) =>
+    { exit_type: string; exit_order_type: number | null; exit_bracket: number | null; exit_source: string } | null;
 };
+
+/** How a trade ended, added after the table already held rows — see addExitColumns(). */
+const EXIT_COLUMNS: Array<[string, string]> = [
+  ['exit_type',       'TEXT'],
+  ['exit_order_type', 'INTEGER'],
+  ['exit_bracket',    'INTEGER'],
+  ['exit_source',     'TEXT'],
+];
 
 /**
  * One row per closed paper round trip. `trade_key` is UNIQUE, which is what makes writing
@@ -80,6 +92,20 @@ export class GymTradeStore {
     this.db = new Database(path.join(userDataPath, options?.fileName ?? 'gym.db'));
     this.now = options?.now ?? (() => Date.now());
     this.db.exec(CREATE_GYM_TRADES);
+    this.addExitColumns();
+  }
+
+  /**
+   * Adds the GYM-EXIT-TYPE columns to a table that already has rows. ALTER TABLE, never
+   * DROP: the 82 trades saved by GYM-TRADE-STORE keep everything they had and simply gain
+   * four nulls, which the labelling pass then fills in.
+   */
+  private addExitColumns(): void {
+    const have = new Set((this.db.prepare('PRAGMA table_info(gym_trades)').all() as Array<{ name: string }>)
+      .map(c => c.name));
+    for (const [name, type] of EXIT_COLUMNS) {
+      if (!have.has(name)) this.db.exec(`ALTER TABLE gym_trades ADD COLUMN ${name} ${type}`);
+    }
   }
 
   /** The handle, for tests and for anything that later needs to read alongside. */
@@ -89,10 +115,24 @@ export class GymTradeStore {
    * Writes every closed trade in a priceAll result, skipping any already stored.
    * Returns how many rows were actually added.
    */
-  save(priced: unknown, account: unknown): number {
+  save(priced: unknown, account: unknown, indexes?: { journal?: unknown; live?: unknown }): number {
     const rows = gym.rowsFrom(priced, account);
+    // GYM-EXIT-TYPE: label each row as it is written, from the closing fill's stored order.
+    const trades = (priced as { trades?: unknown[] })?.trades ?? [];
+    const labelByKey = new Map<string, Record<string, unknown>>();
+    for (const t of trades) {
+      if (!gym.isClosed(t)) continue;
+      const seg = (t as { paperSegment?: unknown }).paperSegment;
+      // null means "no evidence consulted yet" — the row is left unlabelled for a later pass.
+      const label = gym.exitFor(t, indexes?.journal ?? null, indexes?.live ?? null);
+      if (label) labelByKey.set(gym.tradeKey(t, account, seg), label as unknown as Record<string, unknown>);
+    }
+    // Every exit column is bound on every insert, so an unlabelled row stores nulls
+    // rather than failing on a missing parameter.
+    const blank = Object.fromEntries(EXIT_COLUMNS.map(([n]) => [n, null]));
+    for (const r of rows) Object.assign(r, blank, labelByKey.get(String(r.trade_key)) ?? {});
     if (rows.length === 0) return 0;
-    const cols = gym.COLUMNS;
+    const cols = gym.COLUMNS.concat(EXIT_COLUMNS.map(([n]) => n));
     const stmt = this.db.prepare(
       `INSERT OR IGNORE INTO gym_trades (${cols.join(', ')}, stored_at) ` +
       `VALUES (${cols.map(c => '@' + c).join(', ')}, @stored_at)`);
@@ -103,6 +143,45 @@ export class GymTradeStore {
       return added;
     });
     return insertAll(rows) as number;
+  }
+
+  /**
+   * Labels rows that have no exit_type yet, from the fills' stored order fields or, for
+   * trades older than that capture, from whatever is left of TradingView's 100-order
+   * window. **A row already labelled is never touched** — a label is evidence of what the
+   * data said when it could still be read, and re-running must not quietly revise it.
+   * Returns how many rows gained a label.
+   */
+  relabel(priced: unknown, account: unknown, indexes?: { journal?: unknown; live?: unknown }): number {
+    const pending = new Set((this.db.prepare(
+      'SELECT trade_key FROM gym_trades WHERE exit_type IS NULL').all() as Array<{ trade_key: string }>)
+      .map(r => r.trade_key));
+    if (pending.size === 0) return 0;
+    const stmt = this.db.prepare(
+      'UPDATE gym_trades SET exit_type=@exit_type, exit_order_type=@exit_order_type, ' +
+      'exit_bracket=@exit_bracket, exit_source=@exit_source ' +
+      'WHERE trade_key=@trade_key AND exit_type IS NULL');
+    const trades = ((priced as { trades?: unknown[] })?.trades ?? []).filter(t => gym.isClosed(t));
+    const run = this.db.transaction((batch: unknown[]) => {
+      let n = 0;
+      for (const t of batch) {
+        const key = gym.tradeKey(t, account, (t as { paperSegment?: unknown }).paperSegment);
+        if (!pending.has(key)) continue;
+        const label = gym.exitFor(t, indexes?.journal ?? null, indexes?.live ?? null);
+        if (!label) continue;   // nothing was consulted; leave it for a pass that can answer
+        n += stmt.run({ ...label, trade_key: key }).changes;
+      }
+      return n;
+    });
+    return run(trades) as number;
+  }
+
+  /** How many trades carry each exit type, and where each label's evidence came from. */
+  exitCounts(): Array<{ exit_type: string | null; exit_source: string | null; trades: number }> {
+    return this.db.prepare(
+      'SELECT exit_type, exit_source, COUNT(*) AS trades FROM gym_trades ' +
+      'GROUP BY exit_type, exit_source ORDER BY exit_type, exit_source'
+    ).all() as Array<{ exit_type: string | null; exit_source: string | null; trades: number }>;
   }
 
   /** Every stored trade, oldest exit first. */

@@ -1050,6 +1050,20 @@ function liveFeedExpression() {
       // fields the live P&L path needs and strips type/status/parentType. Using the raw
       // lists also searches the whole history, not the 500-row slice shipped over the wire.
       out.executions = attachOrderFields(plainExecs, orders, hist);
+      // GYM-EXIT-TYPE: orderId -> [type, parentType] for every order TradingView can still
+      // see. This is what rescues trades closed BEFORE GYM-EXIT-CAPTURE existed — whatever
+      // is left of the 100-row window — and it costs no extra round trip because the lists
+      // are already in hand. Paper only: on AMP it would ship 650 entries nobody reads.
+      var idx = {};
+      var all = out.brokerId === 'paper' ? (orders || []).concat(hist || []) : [];
+      for (var q = 0; q < all.length; q++) {
+        var ao = all[q];
+        if (!ao || ao.id === null || ao.id === undefined) continue;
+        if (typeof ao.type !== 'number') continue;
+        idx[String(ao.id)] = { orderType: ao.type,
+          parentType: typeof ao.parentType === 'number' ? ao.parentType : null };
+      }
+      out.orderTypeIndex = idx;
     } catch (e) {
       // A lookup that fails must cost the order fields, never the fills themselves.
       out.executions = plainExecs;
