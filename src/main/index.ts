@@ -147,6 +147,15 @@ let gymTrades:        GymTradeStore     | null = null;
 const gymTradesLib = sharedModule('gym-trades.js') as {
   orderFieldsFromJournal: (journal: unknown) => Record<string, unknown>;
 };
+// GYM-CANDLE-SNAP: which bars belong to a trade, and when they exist yet.
+const gymCandles = sharedModule('gym-candles.js') as {
+  BARS_BEFORE: number; BARS_AFTER: number;
+  stampToEpochSeconds: (stamp: string | null) => number | null;
+  readyToSnapshot: (exit: number | null, now: number, timeframe: string | null) => boolean;
+  windowFor: (bars: unknown[], entry: number | null, exit: number | null, opts?: unknown) =>
+    { bars: unknown[]; partial: boolean; reason: string | null };
+  snapshotRow: (tradeKey: string, timeframe: string | null, window: unknown) => Record<string, unknown>;
+};
 let pnlWindow:       BrowserWindow | null = null;
 let trayTitleTimer:  ReturnType<typeof setInterval> | null = null;
 /** TVCM-61: keeps the mode strip's clock honest and expires the off-hours switch. */
@@ -1256,6 +1265,41 @@ function recordClosedPaperTrades(): void {
   }
 }
 
+/**
+ * Saves the candles around any closed paper trade old enough to have them
+ * (GYM-CANDLE-SNAP).
+ *
+ * It reads through `peekBars`, the reader TVCM already has — the last three defects all
+ * came from a rule written twice, so there is no second bar reader here. One trade per
+ * pass, newest first, because the whole point is that this runs on a timer and a trade
+ * that is not ready this minute will be ready in ten.
+ */
+async function snapshotTradeCandles(): Promise<void> {
+  if (!gymTrades) return;
+  try {
+    const pending = gymTrades.tradesWithoutCandles(25);
+    if (pending.length === 0) return;
+    const peek = await peekBars(SESSION_BAR_COUNT);
+    if (!peek || !Array.isArray(peek.candles) || peek.candles.length === 0) return;
+    const nowSecs = Math.floor(Date.now() / 1000);
+    for (const t of pending) {
+      const entry = gymCandles.stampToEpochSeconds(t.entry_time);
+      const exit  = gymCandles.stampToEpochSeconds(t.exit_time);
+      if (!gymCandles.readyToSnapshot(exit, nowSecs, peek.timeframe)) continue;
+      const window = gymCandles.windowFor(peek.candles, entry, exit);
+      const row = gymCandles.snapshotRow(t.trade_key, peek.timeframe, window);
+      if (gymTrades.saveCandles(row) > 0) {
+        console.log(`[gym-candles] saved ${row.bar_count} bar(s) for ${t.exit_time}` +
+          `${row.partial ? ` — partial: ${row.partial_reason}` : ''}`);
+      }
+      return;   // one per pass; the next tick takes the next
+    }
+  } catch (err) {
+    // A missing snapshot must never stop the feed or the trading.
+    console.error('[gym-candles] could not snapshot —', (err as Error).message);
+  }
+}
+
 /** Repaints the tray and pushes the merged view to both windows. */
 function publishPnl(): void {
   refreshTrayTitle();
@@ -1604,6 +1648,9 @@ app.on('ready', () => {
         // GYM-TRADE-STORE: new fills may have closed a round trip. Writing them all again
         // is cheap and idempotent, so nothing has to work out which ones are new.
         recordClosedPaperTrades();
+        // GYM-CANDLE-SNAP: the after-candles only exist ten bars later, so the snapshot
+        // rides the feed's own tick rather than the moment of close.
+        void snapshotTradeCandles();
         return seen;
       },
       priceAll: (mode, opts)  => paperJournal!.priceAll(mode, opts),

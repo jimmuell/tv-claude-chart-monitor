@@ -294,3 +294,105 @@ test('EXIT_COLUMNS matches the keys classifyExit returns, both ways', () => {
   for (const name of declared) assert.ok(inTable.has(name), `${name} must be a real column`);
   store.close();
 });
+
+// ── GYM-CANDLE-SNAP: the candle table ──────────────────────────────────
+
+const gcLib = require(path.join(__dirname, '../../src/shared/gym-candles.js'));
+
+/** `n` one-minute bars from `from`. */
+function barsFrom(from, n) {
+  return Array.from({ length: n }, (_, i) => ({
+    time: from + i * 60, open: 7000 + i, high: 7001 + i, low: 6999 + i,
+    close: 7000.5 + i, volume: 100 + i }));
+}
+
+test('a trade with no snapshot is listed, and stops being listed once it has one', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  assert.strictEqual(store.tradesWithoutCandles().length, 1);
+
+  const all = barsFrom(1796900000 - (1796900000 % 60), 100);
+  const row = gcLib.snapshotRow(key, '1', gcLib.windowFor(all, all[50].time, all[55].time));
+  assert.strictEqual(store.saveCandles(row), 1);
+  assert.strictEqual(store.tradesWithoutCandles().length, 0, 'it must not be offered again');
+  store.close();
+});
+
+test('a snapshot is never saved twice for the same trade', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  const all = barsFrom(1796900000 - (1796900000 % 60), 100);
+  const row = gcLib.snapshotRow(key, '1', gcLib.windowFor(all, all[50].time, all[55].time));
+  assert.strictEqual(store.saveCandles(row), 1);
+  assert.strictEqual(store.saveCandles(row), 0, 'the second write must change nothing');
+  // ...not even with different bars: a snapshot is a record, not a cache.
+  const other = gcLib.snapshotRow(key, '5', gcLib.windowFor(all, all[10].time, all[12].time));
+  assert.strictEqual(store.saveCandles(other), 0);
+  assert.strictEqual(store.candlesFor(key).timeframe, '1', 'the first one stands');
+  store.close();
+});
+
+test('the bars come back out exactly as they went in', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  const all = barsFrom(1796900000 - (1796900000 % 60), 100);
+  store.saveCandles(gcLib.snapshotRow(key, '1', gcLib.windowFor(all, all[50].time, all[55].time)));
+  const got = store.candlesFor(key);
+  assert.strictEqual(got.bar_count, 46);
+  assert.strictEqual(got.partial, 0);
+  assert.strictEqual(got.expected_timeframe, 1);
+  assert.strictEqual(got.bars.length, 46);
+  assert.deepStrictEqual(got.bars[0], {
+    time: all[20].time, open: all[20].open, high: all[20].high,
+    low: all[20].low, close: all[20].close, volume: all[20].volume });
+  assert.strictEqual(got.first_bar_time, all[20].time);
+  assert.strictEqual(got.last_bar_time, all[65].time);
+  store.close();
+});
+
+test('a partial window and a non-1m timeframe are stored and flagged', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['e1', 'c1'] })] }, 'acct');
+  const key = store.all()[0].trade_key;
+  const few = barsFrom(1796900000 - (1796900000 % 60), 12);
+  store.saveCandles(gcLib.snapshotRow(key, '5', gcLib.windowFor(few, few[2].time, few[9].time)));
+  const got = store.candlesFor(key);
+  assert.strictEqual(got.partial, 1);
+  assert.ok(got.partial_reason.length > 0);
+  assert.strictEqual(got.expected_timeframe, 0, 'a 5-minute window is saved, and says so');
+  assert.strictEqual(got.timeframe, '5');
+  store.close();
+});
+
+test('candleCounts reports snapshots, partials and wrong timeframes', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [
+    trade({ orderIds: ['a', 'b'] }),
+    trade({ orderIds: ['c', 'd'], closeTime: '2026-12-09 09:00:00' }),
+  ] }, 'acct');
+  const keys = store.all().map(r => r.trade_key);
+  const all = barsFrom(1796900000 - (1796900000 % 60), 100);
+  const few = barsFrom(1796900000 - (1796900000 % 60), 12);
+  store.saveCandles(gcLib.snapshotRow(keys[0], '1', gcLib.windowFor(all, all[50].time, all[55].time)));
+  store.saveCandles(gcLib.snapshotRow(keys[1], '5', gcLib.windowFor(few, few[2].time, few[9].time)));
+  const c = store.candleCounts();
+  assert.strictEqual(c.snapshots, 2);
+  assert.strictEqual(c.partial, 1);
+  assert.strictEqual(c.wrongTimeframe, 1);
+  assert.strictEqual(c.bars, 46 + 12);
+  store.close();
+});
+
+test('candlesFor a trade with no snapshot is null, not an empty shell', () => {
+  const store = new GymTradeStore(tmpDir());
+  assert.strictEqual(store.candlesFor('nope'), null);
+  store.close();
+});

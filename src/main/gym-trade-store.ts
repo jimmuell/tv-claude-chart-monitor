@@ -67,6 +67,30 @@ const CREATE_GYM_TRADES = `
   CREATE INDEX IF NOT EXISTS idx_gym_trades_exit    ON gym_trades(exit_time);
 `;
 
+/**
+ * The price action around one trade (GYM-CANDLE-SNAP). `trade_key` is the PRIMARY KEY, so
+ * a trade can have at most one snapshot and writing it twice is a no-op — the same
+ * guarantee `gym_trades` gets from its UNIQUE key.
+ */
+const CREATE_GYM_TRADE_CANDLES = `
+  CREATE TABLE IF NOT EXISTS gym_trade_candles (
+    trade_key          TEXT    PRIMARY KEY,
+    timeframe          TEXT,
+    expected_timeframe INTEGER NOT NULL DEFAULT 0,
+    first_bar_time     INTEGER,
+    last_bar_time      INTEGER,
+    bar_count          INTEGER NOT NULL,
+    partial            INTEGER NOT NULL DEFAULT 0,
+    partial_reason     TEXT,
+    bars_json          TEXT    NOT NULL,
+    stored_at          INTEGER NOT NULL
+  );
+`;
+
+/** The snapshot columns, in the order the INSERT binds them. */
+const CANDLE_COLUMNS = ['trade_key', 'timeframe', 'expected_timeframe', 'first_bar_time',
+  'last_bar_time', 'bar_count', 'partial', 'partial_reason', 'bars_json'];
+
 export interface GymTradeRow {
   id: number;
   trade_key: string;
@@ -96,6 +120,7 @@ export class GymTradeStore {
     this.db = new Database(path.join(userDataPath, options?.fileName ?? 'gym.db'));
     this.now = options?.now ?? (() => Date.now());
     this.db.exec(CREATE_GYM_TRADES);
+    this.db.exec(CREATE_GYM_TRADE_CANDLES);
     this.addExitColumns();
   }
 
@@ -209,6 +234,46 @@ export class GymTradeStore {
              SUM(contracts)        AS contracts
       FROM gym_trades GROUP BY session_date ORDER BY session_date
     `).all() as Array<{ session_date: string; trades: number; gross: number; fees: number; net: number; contracts: number }>;
+  }
+
+  /**
+   * Closed trades that have no candle snapshot yet, newest exit first. The caller decides
+   * which are old enough — this only says which are missing.
+   */
+  tradesWithoutCandles(limit = 25): Array<{ trade_key: string; entry_time: string | null; exit_time: string | null }> {
+    return this.db.prepare(`
+      SELECT t.trade_key, t.entry_time, t.exit_time
+      FROM gym_trades t LEFT JOIN gym_trade_candles c ON c.trade_key = t.trade_key
+      WHERE c.trade_key IS NULL AND t.exit_time IS NOT NULL
+      ORDER BY t.exit_time DESC LIMIT ?
+    `).all(limit) as Array<{ trade_key: string; entry_time: string | null; exit_time: string | null }>;
+  }
+
+  /** Stores one trade's candle window. Writing the same trade twice changes nothing. */
+  saveCandles(row: Record<string, unknown>): number {
+    const stmt = this.db.prepare(
+      `INSERT OR IGNORE INTO gym_trade_candles (${CANDLE_COLUMNS.join(', ')}, stored_at) ` +
+      `VALUES (${CANDLE_COLUMNS.map(c => '@' + c).join(', ')}, @stored_at)`);
+    return stmt.run({ ...row, stored_at: this.now() }).changes;
+  }
+
+  /** One trade's saved window, with the bars parsed back out. Null when there is none. */
+  candlesFor(tradeKey: string): Record<string, unknown> | null {
+    const row = this.db.prepare('SELECT * FROM gym_trade_candles WHERE trade_key=?')
+      .get(tradeKey) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return { ...row, bars: JSON.parse(String(row.bars_json)) };
+  }
+
+  /** How many snapshots exist, how many are short, and how many are not the 1-minute chart. */
+  candleCounts(): { snapshots: number; partial: number; wrongTimeframe: number; bars: number } {
+    return this.db.prepare(`
+      SELECT COUNT(*) AS snapshots,
+             SUM(partial) AS partial,
+             SUM(CASE WHEN expected_timeframe = 0 THEN 1 ELSE 0 END) AS wrongTimeframe,
+             COALESCE(SUM(bar_count), 0) AS bars
+      FROM gym_trade_candles
+    `).get() as { snapshots: number; partial: number; wrongTimeframe: number; bars: number };
   }
 
   /** Closes the handle. Tests use it; the app holds one open for its lifetime. */

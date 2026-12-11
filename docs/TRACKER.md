@@ -29,7 +29,7 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 | GYM-BRACKET-FIX | Fix: bracket exits are always marked 0 (order link lost on the way to the store) | 70 | done | 2026-12-11 — the order index let ordersHistory() win, and history has parentType stripped (0 of 100 rows carry one). Live copy now wins; 6 bracket targets marked, including the four the probe found |
 | GYM-FEED-SWEEP | Read-only: find any more 'same rule written twice' bugs in the live feed before adding candles | 71 | done | 2026-12-11 — one real issue (side rule at paper reset), not losing data; nothing blocks candles |
 | GYM-SIDE-RULE | One buy/sell rule everywhere (protects paper resets) + missing exit-column test | 72 | done | 2026-12-11 — signedQtyOf now uses decodeSide and skips what it refuses (side 0/null no longer counts as a buy); reset rows carry refusedSideCount; EXIT_COLUMNS ↔ classifyExit test added |
-| GYM-CANDLE-SNAP | Attach candles ~30 before entry to ~10 after exit | | todo | |
+| GYM-CANDLE-SNAP | Attach candles ~30 before entry to ~10 after exit | 73 | done | 2026-12-11 — gym_trade_candles in gym.db; snapshots ride the feed tick once a trade is 10 bars old. Live: 12 saved, 0 partial, 525 bars, OHLC spot-check 3/3 exact. Backfill of the 80 older trades left to run on its own |
 | GYM-CONTEXT-SNAP | Attach AI read, patterns, nearby levels, time of day at entry | | todo | |
 | GYM-MAX-MOVE | Record how far price went against and for the trade | | todo | |
 | GYM-SETUP-LIST | Setup list in settings (starts with "Trend pullback, 1-min") | | todo | |
