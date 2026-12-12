@@ -22,6 +22,7 @@ import { createManualAnalysis } from './manual-analysis';
 import { TradeStore } from './trade-store';
 import { GymTradeStore } from './gym-trade-store';
 import { createSetupApi } from './gym-setup-api';
+import { createPnlApi } from './gym-pnl-api';
 import { GymBackup, PRE_RESET, MANUAL } from './gym-backup';
 import { analysisErrorPayload } from './status-payload';
 import { runStartupStep, startupFailureText, type StartupFailure } from './startup-guard';
@@ -152,6 +153,12 @@ let gymBackup:        GymBackup         | null = null;
 const setupApi = createSetupApi({
   store:   () => gymTrades,
   openQty: () => liveFeed?.getState().brokerQty ?? null,
+});
+// GYM-PNL-VIEW: the period report the P&L window reads. Same shape — one forward per
+// handler, so the behaviour is testable outside Electron (gym-pnl-api.ts).
+const pnlApi = createPnlApi({
+  store:  () => gymTrades,
+  resets: () => ((paperJournal?.get('paper') as { resets?: unknown[] })?.resets ?? []),
 });
 // GYM-EXIT-TYPE: the pure half — turning a closing order into "stop / target / by hand".
 const gymTradesLib = sharedModule('gym-trades.js') as {
@@ -2074,6 +2081,11 @@ app.on('ready', () => {
     setupApi.setPendingTag(setupId));
   ipcMain.handle(IPC.GYM_TAG_TRADE, (_e, tradeKey: string, setupId: number | null) =>
     setupApi.tagTrade(tradeKey, setupId));
+  ipcMain.handle(IPC.GYM_PERIOD_PNL, (_e, from: string, to: string) => pnlApi.period(from, to));
+  ipcMain.handle(IPC.GYM_BALANCES_GET, () => pnlApi.balances());
+  ipcMain.handle(IPC.GYM_BALANCE_SET, (_e, segment: number, amount: unknown) =>
+    pnlApi.setBalance(segment, amount));
+  ipcMain.handle(IPC.GYM_TODAY, () => pnlApi.today());
 
   ipcMain.handle(IPC.CORRECTION_REMOVE, (_e, id: string) => {
     correctionsStore?.remove(paperMode() ? 'paper' : 'live', id);

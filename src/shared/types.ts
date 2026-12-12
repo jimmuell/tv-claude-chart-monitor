@@ -76,6 +76,11 @@ export const IPC = {
   GYM_TAG_STATUS:            'gymTag:status',
   GYM_TAG_PENDING:           'gymTag:pending',
   GYM_TAG_TRADE:             'gymTag:trade',
+  /** GYM-PNL-VIEW: the money for a range of trading days, and the opening balances. */
+  GYM_PERIOD_PNL:            'gymPnl:period',
+  GYM_BALANCES_GET:          'gymPnl:balances',
+  GYM_BALANCE_SET:           'gymPnl:setBalance',
+  GYM_TODAY:                 'gymPnl:today',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -90,6 +95,69 @@ export interface GymSetup {
   created_at: number;
   /** null while Jim still trades it; a timestamp once retired. */
   retired_at: number | null;
+}
+
+/** One paper segment's opening balance (GYM-PNL-VIEW). */
+export interface GymSegmentBalance {
+  segment: number;
+  opening_balance: number;
+  set_at: number;
+  /** 'seeded' for the $1,000 a paper account opens at, 'jim' once he has set it. */
+  source: string;
+}
+
+/** One trading day's line in the period report. */
+export interface GymPeriodDay {
+  sessionDate: string;
+  traded: boolean;
+  tradeCount: number;
+  contracts: number;
+  contractSides: number;
+  grossPnl: number;
+  fees: number;
+  netPnl: number;
+  resets: number;
+}
+
+/** One trade, named well enough for a report to point at it. */
+export interface GymNamedTrade {
+  trade_key: string | null;
+  sessionDate: string | null;
+  exitTime: string | null;
+  side: string | null;
+  contracts: number;
+  netPnl: number;
+}
+
+/** Everything the period view draws, from one read (GYM-PNL-VIEW). */
+export interface GymPeriodPnl {
+  ok: boolean;
+  error: string | null;
+  from: string | null;
+  to: string | null;
+  tradeCount: number;
+  roundTrips: number;
+  contracts: number;
+  contractSides: number;
+  grossPnl: number;
+  fees: number;
+  netPnl: number;
+  tradedDays: number;
+  startingBalance: number | null;
+  endingBalance: number | null;
+  balanceBasis: string;
+  balanceNote: string | null;
+  largestWin: GymNamedTrade | null;
+  largestLoss: GymNamedTrade | null;
+  maxDrawdown: { amount: number; peak: number; trough: number;
+                 peakAt: string | null; troughAt: string | null };
+  blowOuts: number;
+  resets: Array<{ at: number | null; sessionDate: string | null;
+                  balanceBefore: number | null; balanceAfter: number | null;
+                  lostFillCount: number; openQtyAtReset: unknown; note: string | null }>;
+  segments: Array<{ segment: number; tradeCount: number; grossPnl: number;
+                    fees: number; netPnl: number; contracts: number }>;
+  days: GymPeriodDay[];
 }
 
 /** What the panel's Setup control draws itself from (GYM-TAG-BUTTON). */

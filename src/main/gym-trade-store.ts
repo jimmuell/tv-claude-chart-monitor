@@ -210,6 +210,38 @@ const CREATE_GYM_PENDING_TAG = `
   );
 `;
 
+/**
+ * What each paper segment's account started with (GYM-PNL-VIEW).
+ *
+ * TVCM has no runtime source for the balance — TradingView's paper feed never reports one,
+ * so the journal's `lastBalance` has been null for the whole record. The only honest way to
+ * show a balance is to remember what the account OPENED with and add the gross made since.
+ *
+ * Segment 0 is seeded with $1,000.00: prompt 83 worked that figure back from TradingView's
+ * own closing balance across three days and it landed on the round thousand exactly. A
+ * segment created by a reset has **no** opening balance until Jim enters one — a guess here
+ * would be a wrong balance stated as a fact on every screen that shows it.
+ */
+const CREATE_GYM_SEGMENT_BALANCE = `
+  CREATE TABLE IF NOT EXISTS gym_segment_balance (
+    segment         INTEGER PRIMARY KEY,
+    opening_balance REAL    NOT NULL,
+    set_at          INTEGER NOT NULL,
+    source          TEXT    NOT NULL   -- 'seeded' or 'jim'
+  );
+`;
+
+/** What a paper account opens at, and what segment 0 is seeded with. */
+const SEED_OPENING_BALANCE = 1000;
+
+/** One segment's opening balance, as stored. */
+export interface GymSegmentBalanceRow {
+  segment: number;
+  opening_balance: number;
+  set_at: number;
+  source: string;
+}
+
 /** The setup chosen while a position is open, waiting for that round trip to close. */
 export interface PendingTagRow {
   setup_id: number;
@@ -268,8 +300,10 @@ export class GymTradeStore {
     this.db.exec(CREATE_GYM_TRADE_CONTEXT);
     this.db.exec(CREATE_GYM_SETUPS);
     this.db.exec(CREATE_GYM_PENDING_TAG);
+    this.db.exec(CREATE_GYM_SEGMENT_BALANCE);
     this.addLaterColumns();
     this.seedSetups();
+    this.seedOpeningBalance();
     this.clearEmptyCandleSnapshots();
   }
 
@@ -502,6 +536,61 @@ export class GymTradeStore {
     if (n > 0) return;
     this.db.prepare('INSERT INTO gym_setups (name, description, created_at) VALUES (?, ?, ?)')
       .run(SEED_SETUP.name, SEED_SETUP.description, this.now());
+  }
+
+  /**
+   * Puts $1,000 against segment 0 the first time the database is opened, and never again.
+   *
+   * Guarded on the table being empty rather than on the row existing, for the same reason
+   * the setup seed is: a balance Jim later corrects must not be quietly re-seeded over.
+   */
+  private seedOpeningBalance(): void {
+    const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM gym_segment_balance')
+      .get() as { n: number };
+    if (n > 0) return;
+    this.db.prepare(
+      'INSERT INTO gym_segment_balance (segment, opening_balance, set_at, source) '
+      + "VALUES (0, ?, ?, 'seeded')").run(SEED_OPENING_BALANCE, this.now());
+  }
+
+  /** Every segment's opening balance, oldest segment first. */
+  segmentBalances(): GymSegmentBalanceRow[] {
+    return this.db.prepare('SELECT * FROM gym_segment_balance ORDER BY segment')
+      .all() as GymSegmentBalanceRow[];
+  }
+
+  /** One segment's opening balance, or null and the reason nobody can say what it was. */
+  openingBalanceFor(segment: number): { balance: number | null; source: string | null;
+      set_at: number | null; reason: string | null } {
+    const row = this.db.prepare('SELECT * FROM gym_segment_balance WHERE segment=?')
+      .get(segment) as GymSegmentBalanceRow | undefined;
+    if (!row) {
+      return { balance: null, source: null, set_at: null,
+        reason: `no opening balance for segment ${segment} — enter the starting balance` };
+    }
+    return { balance: row.opening_balance, source: row.source, set_at: row.set_at, reason: null };
+  }
+
+  /** Records what a segment started with, as Jim's own figure. A real 0 is a balance. */
+  setOpeningBalance(segment: number, amount: unknown): { ok: boolean; reason: string | null } {
+    // Checked BEFORE coercion: Number(null) is 0 and 0 is finite, so a missing figure would
+    // otherwise be stored as a broke account. GYM-PNL-CALC lost an afternoon to that.
+    const absent = amount === null || amount === undefined
+      || (typeof amount === 'string' && (amount as string).trim() === '');
+    const n = absent ? NaN : Number(amount);
+    if (!Number.isFinite(n)) return { ok: false, reason: 'that is not an amount' };
+    if (n < 0) return { ok: false, reason: 'an opening balance cannot be negative' };
+    this.db.prepare(
+      'INSERT OR REPLACE INTO gym_segment_balance (segment, opening_balance, set_at, source) '
+      + "VALUES (?, ?, ?, 'jim')").run(segment, Math.round(n * 100) / 100, this.now());
+    return { ok: true, reason: null };
+  }
+
+  /** The balances as the plain map `periodPnl` reads. */
+  openingBalanceMap(): Record<number, number> {
+    const out: Record<number, number> = {};
+    for (const r of this.segmentBalances()) out[r.segment] = r.opening_balance;
+    return out;
   }
 
   /** The setups Jim can pick from right now — retired ones are left out. */

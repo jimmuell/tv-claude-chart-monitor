@@ -1154,3 +1154,71 @@ test('nothing in the guard ever touches a tag already applied to a trade', () =>
     'his applied tag is untouched by anything the guard does');
   store.close();
 });
+
+// ── GYM-PNL-VIEW: the opening balance each paper segment started from ──
+//
+// TVCM has no runtime source for the account balance (GYM-PNL-CALC §7.1), so the only
+// honest way to show one is to remember what the account started with and add the gross
+// P&L since. Segment #0 is seeded with $1,000.00 — prompt 83 worked that figure back from
+// TradingView's own closing balance across three days. A segment after a reset has no
+// opening balance until Jim enters one, and until then the view says so.
+
+test('segment 0 is seeded with the $1,000 a paper account starts at, once', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const seeded = store.openingBalanceFor(0);
+  assert.strictEqual(seeded.balance, 1000);
+  assert.strictEqual(seeded.source, 'seeded');
+  assert.ok(seeded.set_at > 0);
+  store.close();
+
+  const again = new GymTradeStore(dir);
+  assert.strictEqual(again.segmentBalances().length, 1, 'a restart must not seed a second');
+  again.close();
+});
+
+test('a balance Jim entered himself survives a restart and is not re-seeded over', () => {
+  const dir = tmpDir();
+  const first = new GymTradeStore(dir);
+  assert.strictEqual(first.setOpeningBalance(0, 2500).ok, true);
+  first.close();
+
+  const second = new GymTradeStore(dir);
+  const got = second.openingBalanceFor(0);
+  assert.strictEqual(got.balance, 2500);
+  assert.strictEqual(got.source, 'jim', 'his figure outranks the seeded one');
+  second.close();
+});
+
+test('a segment nobody has given a balance returns null with a reason, never a guess', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const after = store.openingBalanceFor(1);
+  assert.strictEqual(after.balance, null);
+  assert.match(after.reason, /no opening balance/i);
+  assert.strictEqual(store.setOpeningBalance(1, 5000).ok, true);
+  assert.strictEqual(store.openingBalanceFor(1).balance, 5000);
+  assert.strictEqual(store.openingBalanceFor(1).source, 'jim');
+  store.close();
+});
+
+test('a balance that is not a number is refused rather than stored', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  for (const bad of [null, undefined, '', 'x', NaN, -5]) {
+    const r = store.setOpeningBalance(1, bad);
+    assert.strictEqual(r.ok, false, JSON.stringify(bad));
+    assert.ok(r.reason);
+  }
+  assert.strictEqual(store.openingBalanceFor(1).balance, null);
+  assert.strictEqual(store.setOpeningBalance(1, 0).ok, true, 'but a real zero is a balance');
+  store.close();
+});
+
+test('the balances come back as a map periodPnl can read', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.setOpeningBalance(1, 5000);
+  assert.deepStrictEqual(store.openingBalanceMap(), { 0: 1000, 1: 5000 });
+  store.close();
+});

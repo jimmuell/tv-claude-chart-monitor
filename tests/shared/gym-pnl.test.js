@@ -132,6 +132,62 @@ test('a range that only ever goes up has no drawdown', () => {
 
 // ── Balances and resets ───────────────────────────────────────────────
 
+test('a range starts at the segment opening balance plus the gross made before it', () => {
+  // The real shape: segment 0 opened at $1,000 and nothing traded before 12-09, so the
+  // 3-day range starts at exactly $1,000 and ends $4,261.25 higher. Prompt 83 worked that
+  // $1,000 back from TradingView's own closing balance, which is why it is the seed.
+  const trades = [
+    t('2026-12-09', 1467.31, { gross_pnl: 1653.75, fees: 186.44 }),
+    t('2026-12-10',  623.99, { gross_pnl:  838.75, fees: 214.76 }),
+    t('2026-12-11', 1456.05, { gross_pnl: 1768.75, fees: 312.70 }),
+  ];
+  const r = pnl.periodPnl({ from: '2026-12-09', to: '2026-12-11', trades,
+    openingBalances: { 0: 1000 } });
+  assert.strictEqual(r.startingBalance, 1000);
+  assert.strictEqual(r.endingBalance, 5261.25);
+  assert.strictEqual(r.grossPnl, 4261.25);
+  assert.strictEqual(r.netPnl, 3547.35);
+  assert.strictEqual(r.balanceBasis, 'gross');
+  assert.strictEqual(r.balanceNote, null);
+});
+
+test('a later range starts where the earlier trading left the balance', () => {
+  const trades = [
+    t('2026-12-09', 1467.31, { gross_pnl: 1653.75, fees: 186.44 }),
+    t('2026-12-10',  623.99, { gross_pnl:  838.75, fees: 214.76 }),
+    t('2026-12-11', 1456.05, { gross_pnl: 1768.75, fees: 312.70 }),
+  ];
+  const r = pnl.periodPnl({ from: '2026-12-11', to: '2026-12-11', trades,
+    openingBalances: { 0: 1000 } });
+  assert.strictEqual(r.startingBalance, 3492.50,
+    "TradingView's own opening balance for that session");
+  assert.strictEqual(r.endingBalance, 5261.25);
+});
+
+test('a segment with no opening balance gives null balances and asks for one', () => {
+  const r = pnl.periodPnl({ from: '2026-12-11', to: '2026-12-11',
+    trades: [t('2026-12-11', 100, { paper_segment: 1 })],
+    openingBalances: { 0: 1000 } });
+  assert.strictEqual(r.startingBalance, null);
+  assert.strictEqual(r.endingBalance, null);
+  assert.match(r.balanceNote, /enter the starting balance/i);
+  assert.strictEqual(r.netPnl, 100, 'the money it does know is still reported');
+});
+
+test('a range crossing a reset uses each side own segment opening balance', () => {
+  const trades = [
+    t('2026-12-10', -800, { gross_pnl: -794.1, paper_segment: 0 }),
+    t('2026-12-11', 100, { gross_pnl: 105.9, paper_segment: 1 }),
+  ];
+  const r = pnl.periodPnl({ from: '2026-12-10', to: '2026-12-11', trades,
+    openingBalances: { 0: 1000, 1: 5000 },
+    resets: [{ at: 1, sessionDate: '2026-12-10', balanceBefore: 205.9, balanceAfter: 5000 }] });
+  assert.strictEqual(r.startingBalance, 1000, 'where segment 0 stood at the range start');
+  assert.strictEqual(r.endingBalance, 5105.90, 'segment 1 opened at 5,000 and made 105.90');
+  assert.strictEqual(r.blowOuts, 1);
+  assert.strictEqual(r.balanceNote, null, 'a reset no longer makes the balance unknowable');
+});
+
 test('the starting balance is worked back using GROSS, because that is what moves it', () => {
   // TradingView's paper account charges no commission, so its balance moves by GROSS P&L.
   // TVCM's fees are what the same trading would have cost for real; subtracting them would

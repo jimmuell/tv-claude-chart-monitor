@@ -7,14 +7,18 @@ import type {
 import * as view from '../shared/pnl-view.mjs';
 import * as range from '../shared/pnl-range.mjs';
 import * as sorting from '../shared/pnl-sort.mjs';
+import PaperPeriod from './PaperPeriod';
 
-type TabKey = 'summary' | 'trades' | 'fills' | 'days';
+type TabKey = 'summary' | 'trades' | 'fills' | 'days' | 'paper';
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'summary', label: 'Summary' },
   { key: 'trades',  label: 'Trades' },
   { key: 'fills',   label: 'Fills' },
   { key: 'days',    label: 'Past days' },
+  // GYM-PNL-VIEW: the paper account's own money for a period. It reads gym.db directly and
+  // shares nothing with the tabs above, so the live (AMP) views are untouched by it.
+  { key: 'paper',   label: 'Paper period' },
 ];
 
 /** The browser store the tabs remember their sort in; absent in a private window. */
@@ -710,7 +714,9 @@ export function App() {
       </nav>
 
       <main className="body">
-        {tab === 'days'
+        {tab === 'paper'
+          ? <PaperPeriod />
+          : tab === 'days'
           ? <PastDays sessions={sessions} selected={selected}
                       onSelect={(d) => { setSelected(d); setTab('summary'); }}
                       ticked={ticked} onTick={toggleTick} onClearTicks={() => setTicked(new Set())}

@@ -173,7 +173,7 @@ function periodPnl(input) {
   const best = wins.reduce((a, b) => (a === null || Number(b.net_pnl) > Number(a.net_pnl) ? b : a), null);
   const worst = losses.reduce((a, b) => (a === null || Number(b.net_pnl) < Number(a.net_pnl) ? b : a), null);
 
-  const balance = balancesFor(to, grossPnl, resets, i.endBalance);
+  const balance = balancesFor(from, to, all, i.openingBalances, grossPnl, resets, i.endBalance);
 
   return {
     ok: true, error: null, from, to,
@@ -198,6 +198,49 @@ function periodPnl(input) {
   };
 }
 
+/** A segment's opening balance from the map, or null when nobody has said what it was. */
+function openingOf(map, segment) {
+  const m = map || {};
+  const raw = m[segment];
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    return null;
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Which paper segment a trade belongs to; 0 when it does not say. */
+function segmentOf(trade) {
+  const n = Number(trade && trade.paper_segment);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * The account balance at one edge of the range: what that segment OPENED with, plus every
+ * dollar of gross it has made since. Gross, because TradingView's paper account charges no
+ * commission — see balancesFor().
+ *
+ * A reset starts a new segment with its own opening balance, so the sum never runs across
+ * one. That is what makes this honest where arithmetic from a single end figure was not.
+ */
+function balanceAtEdge(trades, segment, upTo, inclusive, openingBalances) {
+  const opened = openingOf(openingBalances, segment);
+  if (opened === null) {
+    return { balance: null,
+      reason: `segment ${segment} has no opening balance — enter the starting balance to `
+        + 'see what the account stood at' };
+  }
+  let made = 0;
+  for (const t of trades) {
+    if (segmentOf(t) !== segment) continue;
+    const d = asSessionDate(t.session_date);
+    if (d === null) continue;
+    if (inclusive ? d > upTo : d >= upTo) continue;
+    made = round2(made + round2(t.gross_pnl));
+  }
+  return { balance: round2(opened + made), reason: null };
+}
+
 /**
  * The starting and ending balance, or nulls with the reason there is no honest answer.
  *
@@ -211,7 +254,29 @@ function periodPnl(input) {
  * **Unless a reset falls inside**, which moves the balance by something that is not P&L at
  * all and makes the subtraction a confident lie. Then the start is null, with the reason.
  */
-function balancesFor(to, grossPnl, resets, endBalance) {
+function balancesFor(from, to, trades, openingBalances, grossPnl, resets, endBalance) {
+  // GYM-PNL-VIEW: the stored per-segment opening balance is the real source. Each edge of
+  // the range is worked out from the segment it falls in, so a reset in the middle is no
+  // longer a reason to give up — each side simply uses its own opening figure.
+  if (openingBalances) {
+    const ordered = trades.slice().sort((a, b) =>
+      String(a.exit_time ?? '').localeCompare(String(b.exit_time ?? '')));
+    const inRange = ordered.filter(t => {
+      const d = asSessionDate(t.session_date);
+      return d !== null && d >= from && d <= to;
+    });
+    const before = ordered.filter(t => {
+      const d = asSessionDate(t.session_date);
+      return d !== null && d < from;
+    });
+    const startSeg = inRange.length > 0 ? segmentOf(inRange[0])
+      : before.length > 0 ? segmentOf(before[before.length - 1]) : 0;
+    const endSeg = inRange.length > 0 ? segmentOf(inRange[inRange.length - 1]) : startSeg;
+    const start = balanceAtEdge(ordered, startSeg, from, false, openingBalances);
+    const end   = balanceAtEdge(ordered, endSeg, to, true, openingBalances);
+    return { startingBalance: start.balance, endingBalance: end.balance,
+             note: start.reason ?? end.reason ?? null };
+  }
   const e = endBalance || null;
   const at = asSessionDate(e && e.sessionDate);
   // Checked BEFORE coercion: Number(null) is 0 and 0 is finite, so a journal that has never
@@ -240,4 +305,4 @@ function balancesFor(to, grossPnl, resets, endBalance) {
   return { startingBalance: round2(ending - grossPnl), endingBalance: ending, note: null };
 }
 
-module.exports = { periodPnl, daysBetween, drawdownOf, round2 };
+module.exports = { periodPnl, daysBetween, drawdownOf, balanceAtEdge, round2 };

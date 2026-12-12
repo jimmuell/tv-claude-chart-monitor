@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC } from '../shared/types';
 import type { OrderImportState, SessionDetail, SessionListItem, MergedPnlState,
-              Correction, MissingFillSuggestion, GymSetup } from '../shared/types';
+              Correction, MissingFillSuggestion, GymSetup,
+              GymPeriodPnl, GymSegmentBalance } from '../shared/types';
 
 // The Order History & P&L window's only link to the app. It reads; it never writes,
 // never touches TradingView, and never places an order.
@@ -43,6 +44,18 @@ contextBridge.exposeInMainWorld('pnlApi', {
   // TVCM-66: Add answers with what actually happened, not just the stored row.
   addCorrection: (c: unknown): Promise<{ correction: Correction | null;
     outcome: { ok: boolean; reason: string | null } }> => ipcRenderer.invoke(IPC.CORRECTION_ADD, c),
+  /** Which trading day it is — the 17:00 rule lives in main, never in the window. */
+  getTradingDay: (): Promise<string | null> => ipcRenderer.invoke(IPC.GYM_TODAY),
+  /** GYM-PNL-VIEW: every figure for a range of trading days, in one read. */
+  getPeriodPnl: (from: string, to: string): Promise<GymPeriodPnl> =>
+    ipcRenderer.invoke(IPC.GYM_PERIOD_PNL, from, to),
+  /** What each paper segment opened with, and whether that was seeded or Jim's own. */
+  getSegmentBalances: (): Promise<GymSegmentBalance[]> =>
+    ipcRenderer.invoke(IPC.GYM_BALANCES_GET),
+  /** Records what a segment started with — the only way a balance is ever known. */
+  setSegmentBalance: (segment: number, amount: number):
+    Promise<{ ok: boolean; reason: string | null }> =>
+    ipcRenderer.invoke(IPC.GYM_BALANCE_SET, segment, amount),
   /** GYM-SETUP-LIST: Jim's setup list. Retired setups are left out unless asked for. */
   listSetups: (includeRetired?: boolean): Promise<GymSetup[]> =>
     ipcRenderer.invoke(IPC.GYM_SETUPS_LIST, includeRetired),

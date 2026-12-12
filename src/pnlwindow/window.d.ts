@@ -1,5 +1,6 @@
 import type { OrderImportState, SessionDetail, SessionListItem, MergedPnlState,
-              Correction, MissingFillSuggestion, GymSetup } from '../shared/types';
+              Correction, MissingFillSuggestion, GymSetup,
+              GymPeriodPnl, GymSegmentBalance } from '../shared/types';
 
 declare global {
   interface Window {
@@ -18,6 +19,12 @@ declare global {
       addCorrection(c: unknown): Promise<{ correction: Correction | null;
         outcome: { ok: boolean; reason: string | null } }>;
       removeCorrection(id: string): Promise<void>;
+      /** GYM-PNL-VIEW: the period report, and the opening balances behind its figures. */
+      getTradingDay(): Promise<string | null>;
+      getPeriodPnl(from: string, to: string): Promise<GymPeriodPnl>;
+      getSegmentBalances(): Promise<GymSegmentBalance[]>;
+      setSegmentBalance(segment: number, amount: number):
+        Promise<{ ok: boolean; reason: string | null }>;
       /** GYM-SETUP-LIST: Jim's setup list, and the four ways he can change it. */
       listSetups(includeRetired?: boolean): Promise<GymSetup[]>;
       addSetup(name: string, description?: string): Promise<GymSetup | null>;

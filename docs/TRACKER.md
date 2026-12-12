@@ -44,7 +44,7 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 | ID | What it does | Prompt | Status | Result |
 |---|---|---|---|---|
 | GYM-PNL-CALC | P&L numbers for any day/week/month/range: balances, gross, fees, net, contracts, largest win/loss, drawdown, resets | 83 | done | 2026-12-12 — pure periodPnl() in src/shared/gym-pnl.js, 18 tests. Real data: 12-09 gross $1,653.75, 12-11 gross $1,768.75 / fees $312.70, 3-day range net $3,547.35 and a starting balance of exactly $1,000.00. Balances chain on GROSS (TradingView paper charges no commission) and refuse across a reset; a null balance is no balance, never $0.00 |
-| GYM-PNL-VIEW | Show the period P&L in a window with a range picker | | todo | |
+| GYM-PNL-VIEW | See the P&L for any period in the P&L window | 84 | done | 2026-12-12 — new 'Paper period' tab in the existing P&L window: Today / This week / This month / Custom, every periodPnl field in plain words and a by-day table. Balances come from a new gym_segment_balance table (segment 0 seeded $1,000, Jim can enter one for a segment after a reset; never guessed). Verified live for 12-09..12-11: start $1,000.00, end $5,261.25, gross $4,261.25, fees $713.90, net $3,547.35. The live AMP tabs are untouched |
 | GYM-REPORT-XLSX | Export a period report as a spreadsheet | | todo | |
 | GYM-REPORT-PDF | Print a period report as a PDF (under a minute) | | todo | |
 | GYM-PSYCH-FLAGS | Flag early exits, moved stops, revenge trades, oversizing — with the dollar cost | | todo | |

@@ -369,3 +369,80 @@ body {
   color: #e0b84a;
   font-size: 11.5px;
 }
+
+/* GYM-PNL-VIEW — the paper account's money for a period. */
+.period { padding: 12px 14px 20px; }
+.period-empty { padding: 20px; color: var(--text-secondary); }
+
+.period-ranges { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.period-range {
+  padding: 4px 10px; font-size: 12px; font-family: inherit; cursor: pointer;
+  color: var(--text-primary); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 12px;
+}
+.period-range:hover { border-color: var(--accent); }
+.period-range.active { color: #0b0e14; background: var(--accent); border-color: var(--accent); font-weight: 600; }
+.period-custom { display: inline-flex; align-items: center; gap: 4px; }
+.period-custom input {
+  font-family: inherit; font-size: 12px; padding: 3px 6px;
+  color: var(--text-primary); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 4px;
+}
+.period-to { color: var(--text-secondary); font-size: 12px; }
+.period-span { margin-left: auto; font-size: 11px; color: var(--text-secondary); }
+
+.period-cards { display: flex; flex-wrap: wrap; gap: 8px; }
+.period-card {
+  flex: 1 1 130px; display: flex; flex-direction: column; gap: 2px;
+  padding: 8px 10px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px;
+}
+.period-card-label { font-size: 10px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.4px; }
+.period-card-value { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.period .pos { color: var(--accent); }
+.period .neg { color: var(--bearish); }
+
+.period-basis { margin: 8px 0 0; font-size: 11px; color: var(--text-secondary); }
+
+.period-unknown {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin-top: 10px; padding: 8px 10px; font-size: 12px;
+  color: var(--text-primary); background: var(--surface);
+  border: 1px solid var(--bearish); border-radius: 6px;
+}
+.period-entry { display: inline-flex; gap: 4px; margin-left: auto; }
+.period-entry input {
+  width: 130px; font-family: inherit; font-size: 12px; padding: 3px 6px;
+  color: var(--text-primary); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 4px;
+}
+.period-entry button {
+  font-family: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+  color: #0b0e14; background: var(--accent); border: none; border-radius: 4px;
+}
+.period-entry button:disabled { opacity: 0.4; cursor: default; }
+.period-note-bad { color: var(--bearish); font-size: 11px; }
+
+.period-facts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.period-facts > div {
+  flex: 1 1 150px; display: flex; flex-direction: column; gap: 1px;
+  padding: 7px 10px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px;
+}
+.period-facts span { font-size: 10px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.4px; }
+.period-facts b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.period-facts i { font-size: 11px; font-style: normal; color: var(--text-secondary); }
+
+.period-resets { margin-top: 12px; font-size: 12px; }
+.period-resets h3 { margin: 0 0 4px; font-size: 11px; color: var(--bearish); text-transform: uppercase; letter-spacing: 0.4px; }
+.period-resets > div { padding: 4px 0; border-top: 1px solid var(--border); }
+
+.period-days { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 12px; }
+.period-days th {
+  padding: 5px 8px; text-align: right; font-weight: 600; font-size: 10px;
+  color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.4px;
+  border-bottom: 1px solid var(--border);
+}
+.period-days th:first-child, .period-days td:first-child { text-align: left; }
+.period-days td { padding: 5px 8px; text-align: right; font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--border); }
+.period-days tr.quiet td { color: var(--text-secondary); opacity: 0.55; }
