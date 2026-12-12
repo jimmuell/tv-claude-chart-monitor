@@ -16,6 +16,15 @@ import path from 'path';
 import Database from 'better-sqlite3';
 import { sharedModule } from './shared-require';
 
+const stamps = sharedModule('gym-candles.js') as {
+  epochToChicagoStamp: (ms: unknown) => string | null;
+};
+// GYM-TAG-GUARD's session roll is the SAME 17:00 rule order-history.js already owns. Three
+// recent defects came from a rule written twice; this one is imported, not restated.
+const sessions = sharedModule('order-history.js') as {
+  sessionDateFor: (stamp: string) => string | null;
+};
+
 const gym = sharedModule('gym-trades.js') as {
   COLUMNS: string[];
   rowsFrom: (priced: unknown, account: unknown) => Array<Record<string, unknown>>;
@@ -51,6 +60,13 @@ export const EXIT_COLUMNS: Array<[string, string]> = [
  * as the first setup in the list. Added by ALTER TABLE like the columns above it.
  */
 const SETUP_COLUMN: Array<[string, string]> = [['setup_id', 'INTEGER']];
+
+/**
+ * GYM-TAG-GUARD: the click as Chicago wall-clock text, so "was this trade open when he
+ * clicked?" is a string comparison against `entry_time` and `exit_time` rather than a zone
+ * conversion. Added by ALTER TABLE, like every other column introduced after the fact.
+ */
+const PENDING_TAG_COLUMN: Array<[string, string]> = [['set_stamp', 'TEXT']];
 
 export const EXCURSION_COLUMNS: Array<[string, string]> = [
   ['max_adverse_pts',              'REAL'],
@@ -194,6 +210,15 @@ const CREATE_GYM_PENDING_TAG = `
   );
 `;
 
+/** The setup chosen while a position is open, waiting for that round trip to close. */
+export interface PendingTagRow {
+  setup_id: number;
+  set_at: number;
+  after_trade_id: number;
+  /** The click as Chicago wall-clock text — see PENDING_TAG_COLUMN. */
+  set_stamp: string | null;
+}
+
 /** One row of Jim's setup list. */
 export interface GymSetupRow {
   id: number;
@@ -260,6 +285,13 @@ export class GymTradeStore {
       .map(c => c.name));
     for (const [name, type] of EXIT_COLUMNS.concat(EXCURSION_COLUMNS, SETUP_COLUMN)) {
       if (!have.has(name)) this.db.exec(`ALTER TABLE gym_trades ADD COLUMN ${name} ${type}`);
+    }
+    const havePending = new Set((this.db.prepare('PRAGMA table_info(gym_pending_tag)')
+      .all() as Array<{ name: string }>).map(c => c.name));
+    for (const [name, type] of PENDING_TAG_COLUMN) {
+      if (!havePending.has(name)) {
+        this.db.exec(`ALTER TABLE gym_pending_tag ADD COLUMN ${name} ${type}`);
+      }
     }
   }
 
@@ -563,49 +595,100 @@ export class GymTradeStore {
   /**
    * Records the setup Jim is trading right now, to be applied when the position closes.
    * Passing null clears it, which is how one button both sets and unsets a choice.
+   *
+   * **Rule 1 (GYM-TAG-GUARD): only while a position is open.** A click made when flat has
+   * no round trip to belong to, and the one it would eventually reach is a trade Jim has
+   * not thought about yet. The strip tags the last closed trade instead. Clearing is always
+   * allowed — he must be able to undo whatever he is holding, flat or not.
    */
-  setPendingTag(setupId: unknown): { ok: boolean; reason: string | null } {
+  setPendingTag(setupId: unknown,
+      opts?: { positionOpen?: boolean; atStamp?: string }): { ok: boolean; reason: string | null } {
     if (setupId === null) {
       this.db.prepare('DELETE FROM gym_pending_tag').run();
       return { ok: true, reason: null };
+    }
+    if (opts?.positionOpen !== true) {
+      return { ok: false, reason: 'no position open — tag the last closed trade instead' };
     }
     const { setup, reason } = this.usableSetup(setupId);
     if (!setup) return { ok: false, reason };
     const { maxId } = this.db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM gym_trades')
       .get() as { maxId: number };
+    const at = this.now();
     this.db.prepare(
-      'INSERT OR REPLACE INTO gym_pending_tag (id, setup_id, set_at, after_trade_id) ' +
-      'VALUES (1, ?, ?, ?)').run(setup.id, this.now(), maxId);
+      'INSERT OR REPLACE INTO gym_pending_tag (id, setup_id, set_at, after_trade_id, set_stamp) ' +
+      'VALUES (1, ?, ?, ?, ?)')
+      .run(setup.id, at, maxId, opts.atStamp ?? stamps.epochToChicagoStamp(at));
     return { ok: true, reason: null };
   }
 
   /** The setup waiting to be applied to the open position, or null if Jim has not chosen. */
-  pendingTag(): { setup_id: number; set_at: number; after_trade_id: number } | null {
+  pendingTag(): PendingTagRow | null {
     const row = this.db.prepare('SELECT * FROM gym_pending_tag WHERE id = 1').get() as
-      { setup_id: number; set_at: number; after_trade_id: number } | undefined;
+      PendingTagRow | undefined;
     return row ?? null;
   }
 
   /**
-   * Puts the pending tag on the round trip that closed since Jim chose it, then spends it.
+   * Puts the pending tag on the round trip Jim actually clicked during, then spends it.
    *
-   * Among the trades saved after the click it takes the one that closed **latest**, so a
-   * backfill of older trades arriving in the same batch cannot steal the tag. An already
-   * tagged trade is skipped: Jim's own choice outranks the pending one.
+   * **Rule 2 (GYM-TAG-GUARD): the trade must have been OPEN at the click** — entry at or
+   * before it, exit after it. Prompt 79 took whichever trade closed last, which quietly
+   * tagged the wrong one when Jim closed and reopened inside a tick. All three times are
+   * Chicago wall-clock text in the same format, so this is a string comparison and no zone
+   * conversion happens here at all.
+   *
+   * Any other round trip saved while the tag was pending **spends it**: Jim moved on, and a
+   * choice that missed its trade must never drift onto a later one. An already tagged trade
+   * is skipped either way — his own choice outranks the pending one.
    */
   applyPendingTag(): { trade_key: string; setup_id: number } | null {
     const pending = this.pendingTag();
     if (!pending) return null;
-    const row = this.db.prepare(`
-      SELECT trade_key FROM gym_trades
-      WHERE id > ? AND setup_id IS NULL AND exit_time IS NOT NULL
-      ORDER BY exit_time DESC, id DESC LIMIT 1
-    `).get(pending.after_trade_id) as { trade_key: string } | undefined;
-    if (!row) return null;
-    this.db.prepare('UPDATE gym_trades SET setup_id = ? WHERE trade_key = ?')
-      .run(pending.setup_id, row.trade_key);
+    const fresh = this.db.prepare(`
+      SELECT trade_key, entry_time, exit_time FROM gym_trades
+      WHERE id > ? AND exit_time IS NOT NULL
+      ORDER BY exit_time ASC, id ASC
+    `).all(pending.after_trade_id) as
+      Array<{ trade_key: string; entry_time: string | null; exit_time: string | null }>;
+    if (fresh.length === 0) return null;      // nothing closed yet; the position is still on
+
+    const click = pending.set_stamp;
+    const mine = click === null ? undefined : fresh.find(t =>
+      t.entry_time !== null && t.exit_time !== null
+      && t.entry_time <= click && t.exit_time > click);
+    // Either way the tag is spent: a trade closed while it was pending, so the question
+    // "which trade did he mean?" has been answered, even when the answer is "not this one".
     this.db.prepare('DELETE FROM gym_pending_tag').run();
-    return { trade_key: row.trade_key, setup_id: pending.setup_id };
+    if (!mine) return null;
+    const changed = this.db.prepare(
+      'UPDATE gym_trades SET setup_id = ? WHERE trade_key = ? AND setup_id IS NULL')
+      .run(pending.setup_id, mine.trade_key).changes;
+    return changed > 0 ? { trade_key: mine.trade_key, setup_id: pending.setup_id } : null;
+  }
+
+  /**
+   * Throws away a pending tag that can no longer belong to anything (rule 3).
+   *
+   * Two ways it goes stale: **Jim is flat** with nothing left to apply it to, and **the
+   * 17:00 session has rolled**, which makes the choice part of a day that is over. Returns
+   * 1 when one was cleared.
+   *
+   * `observedAt` guards a one-tick race: the feed's state is read a moment before this runs,
+   * and a reading taken BEFORE the click cannot say Jim is flat now. Without it, choosing a
+   * setup on the first tick of a new position would throw the choice straight away.
+   */
+  clearStalePendingTag(opts: { positionOpen?: boolean; observedAt?: number;
+      nowStamp?: string }): number {
+    const pending = this.pendingTag();
+    if (!pending) return 0;
+    const now = opts.nowStamp ?? stamps.epochToChicagoStamp(this.now());
+    const rolled = pending.set_stamp !== null && now !== null
+      && sessions.sessionDateFor(pending.set_stamp) !== sessions.sessionDateFor(now);
+    const wentFlat = opts.positionOpen !== true
+      && typeof opts.observedAt === 'number' && opts.observedAt > pending.set_at;
+    if (!rolled && !wentFlat) return 0;
+    return this.db.prepare('DELETE FROM gym_pending_tag').run().changes;
   }
 
   /**

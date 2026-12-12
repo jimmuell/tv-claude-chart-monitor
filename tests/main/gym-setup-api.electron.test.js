@@ -136,3 +136,32 @@ test('the status never invents a trade to tag when there is none', () => {
   assert.strictEqual(api.status().lastClosed, null);
   store.close();
 });
+
+// ── GYM-TAG-GUARD: rule 1 where the control enforces it ───────────────
+
+test('the control refuses a pending tag while flat, and says why', () => {
+  const { store, api, held } = wired();
+  held.qty = 0;
+  const id = api.listSetups()[0].id;
+  const r = api.setPendingTag(id);
+  assert.strictEqual(r.ok, false);
+  assert.match(r.reason, /no position open/i);
+  assert.strictEqual(api.status().pendingSetupId, null);
+
+  // Holding five contracts, the same click is accepted.
+  held.qty = 5;
+  assert.strictEqual(api.setPendingTag(id).ok, true);
+  assert.strictEqual(api.status().pendingSetupId, id);
+  store.close();
+});
+
+test('clearing a pending tag works whatever the position is doing', () => {
+  const { store, api, held } = wired();
+  held.qty = 3;
+  const id = api.listSetups()[0].id;
+  api.setPendingTag(id);
+  held.qty = 0;                       // he flattened before un-choosing
+  assert.strictEqual(api.setPendingTag(null).ok, true);
+  assert.strictEqual(api.status().pendingSetupId, null);
+  store.close();
+});

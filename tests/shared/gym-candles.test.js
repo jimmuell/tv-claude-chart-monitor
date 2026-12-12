@@ -249,3 +249,51 @@ test('reach is unknowable with no bars, so nothing is declared out of it', () =>
   }
   assert.strictEqual(gc.withinChartReach(bars(T0, 10), null), false);
 });
+
+// ── GYM-TAG-GUARD: epoch → Chicago wall clock, the inverse of stampToEpochSeconds ──
+//
+// GYM-TAG-GUARD has to compare the moment Jim clicked against a trade's entry and exit,
+// which are stored as Chicago wall-clock text. Converting the stamps to epoch would mean a
+// zone offset with a sign — the trap that cost prompt 73 a day's snapshots. Converting the
+// click to the same text instead means the comparison is a string comparison, and this is
+// the one place the zone is touched.
+
+test('an epoch moment becomes the Chicago wall clock, in the stored format', () => {
+  // 2026-12-11 20:46:17Z is 14:46:17 in Chicago (CST, UTC-6).
+  const ms = Date.parse('2026-12-11T20:46:17Z');
+  assert.strictEqual(gc.epochToChicagoStamp(ms), '2026-12-11 14:46:17');
+});
+
+test('it follows daylight saving rather than assuming an offset', () => {
+  // July is CDT (UTC-5): the same UTC hour is one hour later on the Chicago clock.
+  assert.strictEqual(gc.epochToChicagoStamp(Date.parse('2026-07-15T20:46:17Z')),
+    '2026-07-15 15:46:17');
+  assert.strictEqual(gc.epochToChicagoStamp(Date.parse('2026-01-15T20:46:17Z')),
+    '2026-01-15 14:46:17');
+});
+
+test('it round-trips through stampToEpochSeconds, which is what rules out a flipped sign', () => {
+  for (const iso of ['2026-12-11T20:46:17Z', '2026-07-15T13:05:00Z',
+                     '2026-03-08T09:30:00Z', '2026-11-01T09:15:00Z']) {
+    const ms = Date.parse(iso);
+    const stamp = gc.epochToChicagoStamp(ms);
+    assert.strictEqual(gc.stampToEpochSeconds(stamp), Math.floor(ms / 1000), stamp);
+  }
+});
+
+test('the hour daylight saving repeats is the one it cannot round-trip, and that is known', () => {
+  // 01:15 Chicago happens twice on 2026-11-01, so the text cannot say which one it was and
+  // stampToEpochSeconds resolves it to the first. Recorded rather than hidden: the market
+  // is shut at 01:15 on a Sunday, so a pending tag cannot exist in that hour.
+  const first  = Date.parse('2026-11-01T06:15:00Z');   // 01:15 CDT
+  const second = Date.parse('2026-11-01T07:15:00Z');   // 01:15 CST, the repeat
+  assert.strictEqual(gc.epochToChicagoStamp(first), '2026-11-01 01:15:00');
+  assert.strictEqual(gc.epochToChicagoStamp(second), '2026-11-01 01:15:00');
+  assert.strictEqual(gc.stampToEpochSeconds('2026-11-01 01:15:00'), Math.floor(first / 1000));
+});
+
+test('a moment it cannot read gives null rather than a wrong time', () => {
+  for (const bad of [null, undefined, NaN, 'x']) {
+    assert.strictEqual(gc.epochToChicagoStamp(bad), null, JSON.stringify(bad));
+  }
+});

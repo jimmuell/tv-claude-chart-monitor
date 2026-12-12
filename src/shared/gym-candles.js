@@ -66,6 +66,24 @@ function stampToEpochSeconds(stamp) {
 }
 
 /**
+ * The inverse: an epoch moment as a "YYYY-MM-DD HH:MM:SS" **Chicago wall-clock** stamp.
+ *
+ * GYM-TAG-GUARD needs to ask whether Jim's click fell between a trade's entry and exit.
+ * Those are stored as Chicago wall-clock text, so bringing the click into the same text is
+ * what turns the question into a string comparison — and `YYYY-MM-DD HH:MM:SS` sorts
+ * correctly as text, so no arithmetic is needed at all afterwards.
+ *
+ * The zone is again measured, not assumed: `sv-SE` formats as `YYYY-MM-DD HH:MM:SS`, which
+ * is the stored format exactly. A round-trip test through `stampToEpochSeconds` is what
+ * rules out the flipped sign that cost prompt 73 a day's snapshots.
+ */
+function epochToChicagoStamp(ms) {
+  const at = Number(ms);
+  if (ms === null || ms === undefined || !Number.isFinite(at)) return null;
+  return new Date(at).toLocaleString('sv-SE', { timeZone: 'America/Chicago' });
+}
+
+/**
  * Whether a trade has aged enough for its after-candles to exist yet.
  *
  * Measured in BARS, not minutes, so it is right on any timeframe: ten bars after a
@@ -193,6 +211,6 @@ function snapshotRow(tradeKey, timeframe, window) {
 
 module.exports = {
   BARS_BEFORE, BARS_AFTER, EXPECTED_TIMEFRAME,
-  barSeconds, stampToEpochSeconds, readyToSnapshot, windowFor, slimBar, snapshotRow,
+  barSeconds, stampToEpochSeconds, epochToChicagoStamp, readyToSnapshot, windowFor, slimBar, snapshotRow,
   worthStoring, withinChartReach,
 };

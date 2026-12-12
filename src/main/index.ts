@@ -1274,6 +1274,15 @@ function recordClosedPaperTrades(): void {
       const tagged = gymTrades.applyPendingTag();
       if (tagged) console.log(`[gym-tag] tagged ${tagged.trade_key} with setup ${tagged.setup_id}`);
     }
+    // GYM-TAG-GUARD rule 3: a choice that never found its trade is thrown away when Jim
+    // goes flat or when the 17:00 session rolls — never carried to a later trade. Run
+    // AFTER the apply above, so a legitimate tag is never swept before it lands.
+    const feed = liveFeed?.getState();
+    const swept = gymTrades.clearStalePendingTag({
+      positionOpen: typeof feed?.brokerQty === 'number' && feed.brokerQty !== 0,
+      observedAt:   feed?.readAt ?? undefined,
+    });
+    if (swept > 0) console.log('[gym-tag] pending setup tag dropped — it no longer has a trade');
   } catch (err) {
     // A coaching record that cannot be written must never stop the app trading.
     console.error('[gym-trades] could not record closed paper trades —', (err as Error).message);

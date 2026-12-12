@@ -889,7 +889,7 @@ test('a tag clicked while the position is open lands on the trade that closes', 
   const dir = tmpDir();
   const store = new GymTradeStore(dir);
   const setup = store.activeSetups()[0].id;
-  assert.deepStrictEqual(store.setPendingTag(setup).ok, true);
+  assert.deepStrictEqual(store.setPendingTag(setup, { positionOpen: true, atStamp: '2026-12-09 07:30:00' }).ok, true);
 
   // The round trip is saved when it closes — that is the only moment a row exists.
   const key = saveOne(store, { orderIds: ['t1', 't2'] });
@@ -913,8 +913,9 @@ test('a pending tag only reaches trades saved after it was clicked', () => {
   const dir = tmpDir();
   const store = new GymTradeStore(dir);
   const setup = store.activeSetups()[0].id;
-  const older = saveOne(store, { orderIds: ['o1', 'o2'], closeTime: '2026-12-09 07:10:00' });
-  store.setPendingTag(setup);
+  const older = saveOne(store, { orderIds: ['o1', 'o2'],
+    openTime: '2026-12-09 06:50:00', closeTime: '2026-12-09 07:10:00' });
+  store.setPendingTag(setup, { positionOpen: true, atStamp: '2026-12-09 07:30:00' });
   const newer = saveOne(store, { orderIds: ['n1', 'n2'], closeTime: '2026-12-09 09:30:00' });
 
   store.applyPendingTag();
@@ -929,7 +930,7 @@ test('a pending tag survives a restart, because the position does', () => {
   const dir = tmpDir();
   const first = new GymTradeStore(dir);
   const setup = first.activeSetups()[0].id;
-  first.setPendingTag(setup);
+  first.setPendingTag(setup, { positionOpen: true, atStamp: '2026-12-09 07:30:00' });
   first.close();
 
   const second = new GymTradeStore(dir);
@@ -947,7 +948,7 @@ test('a retired setup cannot be chosen for a new tag', () => {
   const store = new GymTradeStore(dir);
   const setup = store.activeSetups()[0].id;
   store.retireSetup(setup);
-  const refused = store.setPendingTag(setup);
+  const refused = store.setPendingTag(setup, { positionOpen: true, atStamp: '2026-12-09 07:30:00' });
   assert.strictEqual(refused.ok, false);
   assert.match(refused.reason, /retired/i);
   assert.strictEqual(store.pendingTag(), null);
@@ -962,7 +963,7 @@ test('an unknown setup is refused rather than stored as a number', () => {
   const store = new GymTradeStore(dir);
   // null is NOT in this list: it is the documented "clear the choice", tested above.
   for (const bad of [999, 0, 'x', undefined, 1.5, '1']) {
-    assert.strictEqual(store.setPendingTag(bad).ok, false, JSON.stringify(bad));
+    assert.strictEqual(store.setPendingTag(bad, { positionOpen: true, atStamp: '2026-12-09 07:30:00' }).ok, false, JSON.stringify(bad));
   }
   assert.strictEqual(store.pendingTag(), null, 'and nothing was written');
   store.close();
@@ -996,7 +997,7 @@ test('applying a pending tag never overwrites a tag Jim already set', () => {
   const store = new GymTradeStore(dir);
   const first = store.activeSetups()[0].id;
   const second = store.addSetup('Opening range break', 'x').id;
-  store.setPendingTag(first);
+  store.setPendingTag(first, { positionOpen: true, atStamp: '2026-12-09 07:30:00' });
   const key = saveOne(store, { orderIds: ['p1', 'p2'] });
   store.tagTrade(key, second);          // he tagged it by hand before the pass ran
   store.applyPendingTag();
@@ -1013,5 +1014,143 @@ test('a tagged setup is the one removeSetup refuses to delete', () => {
   store.tagTrade(key, setup);
   assert.strictEqual(store.removeSetup(setup).removed, false,
     'tagging is what makes a setup undeletable, end to end');
+  store.close();
+});
+
+// ── GYM-TAG-GUARD: a tag can only land on the trade it was clicked for ──
+//
+// Three rules from Chat (prompt 80): a pending tag is only settable while a position is
+// open; it applies ONLY to the round trip whose entry is at or before the click and whose
+// exit is after it; and one still unapplied when Jim goes flat — or when the 17:00 session
+// rolls — is cleared rather than carried to a later trade.
+
+const CLICK = '2026-12-09 07:30:00';            // mid-way through the fixture trade
+const OPEN  = { positionOpen: true };
+
+/** A trade spanning the click, so rule 2 lets the tag through. */
+const spanning = (over) => ({ openTime: '2026-12-09 07:15:03',
+  closeTime: '2026-12-09 07:46:02', ...over });
+
+test('a pending tag cannot be set while flat — the last closed trade is tagged instead', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  const refused = store.setPendingTag(id, { positionOpen: false, atStamp: CLICK });
+  assert.strictEqual(refused.ok, false);
+  assert.match(refused.reason, /no position open/i);
+  assert.strictEqual(store.pendingTag(), null);
+  // Clearing is always allowed — Jim must be able to undo whatever he is holding.
+  assert.strictEqual(store.setPendingTag(null, { positionOpen: false }).ok, true);
+  store.close();
+});
+
+test('the tag applies to the round trip that was open when it was clicked', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  store.setPendingTag(id, { ...OPEN, atStamp: CLICK });
+  const key = saveOne(store, spanning({ orderIds: ['g1', 'g2'] }));
+  assert.strictEqual(store.applyPendingTag().trade_key, key);
+  assert.strictEqual(store.all().find(r => r.trade_key === key).setup_id, id);
+  store.close();
+});
+
+test('close and reopen: only the trade that was open at the click is tagged', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  store.setPendingTag(id, { ...OPEN, atStamp: CLICK });
+  // Both round trips are saved in the same sweep; only the first spans the click.
+  const mine  = saveOne(store, spanning({ orderIds: ['m1', 'm2'] }));
+  const other = saveOne(store, { orderIds: ['o1', 'o2'],
+    openTime: '2026-12-09 07:50:00', closeTime: '2026-12-09 08:05:00' });
+
+  store.applyPendingTag();
+  const rows = store.all();
+  assert.strictEqual(rows.find(r => r.trade_key === mine).setup_id, id);
+  assert.strictEqual(rows.find(r => r.trade_key === other).setup_id, null,
+    'the trade he opened afterwards was never what he tagged');
+  assert.strictEqual(store.pendingTag(), null, 'and the tag is spent either way');
+  store.close();
+});
+
+test('a round trip that does not span the click leaves the trade untagged and spends the tag', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  store.setPendingTag(id, { ...OPEN, atStamp: CLICK });
+  const later = saveOne(store, { orderIds: ['z1', 'z2'],
+    openTime: '2026-12-09 09:00:00', closeTime: '2026-12-09 09:10:00' });
+  assert.strictEqual(store.applyPendingTag(), null, 'nothing is tagged');
+  assert.strictEqual(store.all().find(r => r.trade_key === later).setup_id, null);
+  assert.strictEqual(store.pendingTag(), null, 'and it cannot reach a later trade either');
+  store.close();
+});
+
+test('with no trade saved yet the pending tag is kept — the position is still open', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  store.setPendingTag(id, { ...OPEN, atStamp: CLICK });
+  assert.strictEqual(store.applyPendingTag(), null);
+  assert.ok(store.pendingTag(), 'nothing closed, so nothing is decided');
+  store.close();
+});
+
+test('a pending tag is cleared the moment Jim goes flat with nothing to apply', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  store.setPendingTag(id, { ...OPEN, atStamp: CLICK });
+  const at = store.pendingTag().set_at;
+  const NOW = { nowStamp: '2026-12-09 08:00:00' };   // the same session as the click
+  assert.strictEqual(store.clearStalePendingTag({ positionOpen: true, observedAt: at + 1, ...NOW }), 0,
+    'while he is still in, it stands');
+  assert.strictEqual(store.clearStalePendingTag({ positionOpen: false, observedAt: at + 1, ...NOW }), 1);
+  assert.strictEqual(store.pendingTag(), null);
+  store.close();
+});
+
+test('a broker reading taken BEFORE the click cannot clear the tag', () => {
+  // The feed's state is one tick old inside the sweep. A reading that predates the click
+  // cannot say Jim is flat now, and must not throw away what he just chose.
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  store.setPendingTag(id, { ...OPEN, atStamp: CLICK });
+  const at = store.pendingTag().set_at;
+  assert.strictEqual(store.clearStalePendingTag(
+    { positionOpen: false, observedAt: at - 1, nowStamp: '2026-12-09 08:00:00' }), 0);
+  assert.ok(store.pendingTag());
+  store.close();
+});
+
+test('a pending tag never survives the 17:00 session roll', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  store.setPendingTag(id, { ...OPEN, atStamp: '2026-12-09 16:55:00' });
+  const at = store.pendingTag().set_at;
+  assert.strictEqual(store.clearStalePendingTag(
+    { positionOpen: true, observedAt: at + 1, nowStamp: '2026-12-09 16:59:59' }), 0,
+    'same session, still open — it stands');
+  assert.strictEqual(store.clearStalePendingTag(
+    { positionOpen: true, observedAt: at + 1, nowStamp: '2026-12-09 17:00:01' }), 1,
+    'the session rolled, so the choice belongs to a day that is over');
+  assert.strictEqual(store.pendingTag(), null);
+  store.close();
+});
+
+test('nothing in the guard ever touches a tag already applied to a trade', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  const key = saveOne(store, spanning({ orderIds: ['k1', 'k2'] }));
+  store.tagTrade(key, id);
+  store.setPendingTag(id, { ...OPEN, atStamp: CLICK });
+  store.clearStalePendingTag({ positionOpen: false, observedAt: Date.now() + 1000 });
+  store.applyPendingTag();
+  assert.strictEqual(store.all().find(r => r.trade_key === key).setup_id, id,
+    'his applied tag is untouched by anything the guard does');
   store.close();
 });

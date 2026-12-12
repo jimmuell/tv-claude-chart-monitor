@@ -101,9 +101,18 @@ export function createSetupApi(deps: SetupApiDeps): SetupApi {
       };
     },
 
-    /** One click: the setup Jim is trading now, to be applied when the position closes. */
+    /**
+     * One click: the setup Jim is trading now, to be applied when that round trip closes.
+     *
+     * GYM-TAG-GUARD rule 1 — only while a position is open, which is why the broker's own
+     * quantity is read here and handed to the store rather than the store guessing. Null
+     * clears, and clearing is allowed whatever the position is doing.
+     */
     setPendingTag(setupId: number | null): { ok: boolean; reason: string | null } {
-      return deps.store()?.setPendingTag(setupId) ?? { ok: false, reason: NO_STORE };
+      const qty = deps.openQty();
+      return deps.store()?.setPendingTag(setupId,
+        { positionOpen: typeof qty === 'number' && qty !== 0 })
+        ?? { ok: false, reason: NO_STORE };
     },
 
     /** Tags, re-tags or untags one closed trade — Jim correcting his own record. */
