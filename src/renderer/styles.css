@@ -1652,3 +1652,38 @@ body {
 .setup-state { margin-left: auto; color: var(--text-secondary); }
 .setup-strip-open .setup-state { color: var(--text-primary); }
 .setup-note { color: var(--bearish); }
+
+/* GYM-STRIP-SHOW — the strip shows the last trade's setup and critique; it asks nothing. */
+.setup-row {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 0; font: inherit; font-size: 10px; text-align: left;
+  color: var(--text-primary); background: none; border: none; cursor: pointer;
+}
+.setup-row:disabled { cursor: default; }
+.setup-headline { font-weight: 600; letter-spacing: 0.1px; white-space: nowrap; }
+.setup-verdict {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-secondary);
+}
+.setup-caret { color: var(--text-secondary); }
+.setup-row:hover:not(:disabled) .setup-verdict { color: var(--text-primary); }
+
+.setup-win  .setup-headline { color: var(--accent); }
+.setup-loss .setup-headline { color: var(--bearish); }
+.setup-win  { border-left-color: var(--accent); }
+.setup-loss { border-left-color: var(--bearish); }
+
+.setup-detail {
+  display: flex; flex-wrap: wrap; gap: 10px;
+  width: 100%; margin-top: 6px; padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.setup-list { flex: 1 1 200px; min-width: 0; }
+.setup-list h4 {
+  margin: 0 0 2px; font-size: 9px; font-weight: 600; letter-spacing: 0.4px;
+  text-transform: uppercase; color: var(--text-secondary);
+}
+.setup-for h4     { color: var(--accent); }
+.setup-against h4 { color: var(--bearish); }
+.setup-list ul { margin: 0; padding-left: 14px; }
+.setup-list li { font-size: 10px; line-height: 1.5; color: var(--text-primary); }

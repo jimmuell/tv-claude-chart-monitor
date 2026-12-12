@@ -171,7 +171,11 @@ export interface SetupTagStatus {
   pendingSetupId: number | null;
   pendingSetupName: string | null;
   lastClosed: { trade_key: string; exit_time: string | null; side: string | null;
-    net_pnl: number | null; setup_id: number | null; setup_name: string | null } | null;
+    net_pnl: number | null; setup_id: number | null; setup_name: string | null;
+    /** GYM-SETUP-DETECT: what the app read off the chart, or null until it has. */
+    setupLabel: string | null;
+    /** GYM-TRADE-CRITIQUE: the verdict and the two lists, or null until written. */
+    critique: { verdict: string | null; supports: string[]; against: string[] } | null } | null;
 }
 
 export type SetupVerdict =

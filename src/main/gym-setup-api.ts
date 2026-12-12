@@ -19,9 +19,14 @@ export interface SetupTagStatus {
   /** The setup Jim has chosen for the position that is still open, if any. */
   pendingSetupId: number | null;
   pendingSetupName: string | null;
-  /** The most recent closed trade, so he can tag it when flat if he forgot. */
+  /**
+   * The most recent closed trade. GYM-STRIP-SHOW reads the detected setup and the critique
+   * off it: the strip shows what the app worked out rather than asking Jim to say.
+   */
   lastClosed: { trade_key: string; exit_time: string | null; side: string | null;
-    net_pnl: number | null; setup_id: number | null; setup_name: string | null } | null;
+    net_pnl: number | null; setup_id: number | null; setup_name: string | null;
+    setupLabel: string | null;
+    critique: { verdict: string | null; supports: string[]; against: string[] } | null } | null;
 }
 
 export interface SetupApiDeps {
@@ -97,6 +102,13 @@ export function createSetupApi(deps: SetupApiDeps): SetupApi {
         lastClosed: last ? {
           trade_key: last.trade_key, exit_time: last.exit_time, side: last.side,
           net_pnl: last.net_pnl, setup_id: last.setup_id, setup_name: last.setup_name,
+          // What the app read off the chart, and what it made of the trade. Both are null
+          // until their passes have caught up, which the strip says out loud.
+          setupLabel: s.setupFor(last.trade_key)?.label ?? null,
+          critique: (() => {
+            const c = s.critiqueFor(last.trade_key);
+            return c ? { verdict: c.verdict, supports: c.supports, against: c.against } : null;
+          })(),
         } : null,
       };
     },
