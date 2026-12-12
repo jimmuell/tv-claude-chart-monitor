@@ -40,12 +40,19 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 | GYM-BACKUP | Automatic daily + pre-reset backups of the trade record, and a 'Save now' menu item (replaces SESSION-SAVE and AUTO-SAVE) | 81 | done | 2026-12-12 — userData/backups/<date_time>-<reason>/ holds gym.db (copied with VACUUM INTO, safe on an open file) and paper-fills.json, plus a meta.json of row counts. Daily at the 17:00 roll or first start after, immediately before a paper reset, and from the tray's 'Save trading record now'. Keeps 30 daily; pre-reset and manual copies are never pruned. Live: daily + manual copies both match the live record exactly |
 | GYM-CAPTURE-CHECK | One day of saved trades matches TradingView balance history to the cent | 82 | done | 2026-12-12 — 2026-12-11 reconciled EXACTLY: 45 of 45 closes matched on time, direction, contracts and P&L; gross $1,768.75 both sides, difference $0.00; fees $312.70 = 530 contract-sides x $0.59 from the journal. exit_type 45/45 (0 unknown), context 45/45, candles and max-move 38/45 — the 7 are the overnight trades the chart no longer reached, by design. No trade closed after a feature went live without it. Setup tags 0/45: the list only exists from 12 Dec |
 
+## Phase 2 — Show it: P&L, reports, coaching
+| ID | What it does | Prompt | Status | Result |
+|---|---|---|---|---|
+| GYM-PNL-CALC | P&L numbers for any day/week/month/range: balances, gross, fees, net, contracts, largest win/loss, drawdown, resets | 83 | done | 2026-12-12 — pure periodPnl() in src/shared/gym-pnl.js, 18 tests. Real data: 12-09 gross $1,653.75, 12-11 gross $1,768.75 / fees $312.70, 3-day range net $3,547.35 and a starting balance of exactly $1,000.00. Balances chain on GROSS (TradingView paper charges no commission) and refuse across a reset; a null balance is no balance, never $0.00 |
+| GYM-PNL-VIEW | Show the period P&L in a window with a range picker | | todo | |
+| GYM-REPORT-XLSX | Export a period report as a spreadsheet | | todo | |
+| GYM-REPORT-PDF | Print a period report as a PDF (under a minute) | | todo | |
+| GYM-PSYCH-FLAGS | Flag early exits, moved stops, revenge trades, oversizing — with the dollar cost | | todo | |
+| GYM-TRADE-CARD | One trade's page: chart window, exit type, context, max move, flags | | todo | |
+| GYM-PANEL-MOCKUPS | Cleaner panel — mockups by Chat for Jim's approval before any build | | todo | |
+
 ## Later phases (split into tasks when we get there)
-- Reports by day / week / month / range — PDF and spreadsheet
-- P&L for the period (balances, fees, contracts, blow-outs and resets)
-- Psychology flags (early exits, moved stops, revenge trades, oversizing) with dollar cost
 - Candle patterns in feedback
-- Panel redesign — mockups first
 - Ready-for-live scorecard (editable template)
 - Setup rules from ~50 trades, then 15-year test and comparison
 - Pro module (commercial data license first) — last, if at all
