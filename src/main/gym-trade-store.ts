@@ -234,6 +234,38 @@ const CREATE_GYM_SEGMENT_BALANCE = `
 /** What a paper account opens at, and what segment 0 is seeded with. */
 const SEED_OPENING_BALANCE = 1000;
 
+/**
+ * The costly habits found in a trade (GYM-PSYCH-CALC).
+ *
+ * `(trade_key, flag)` is the key, so recomputing is a replace rather than a second opinion —
+ * the same trades must always give the same rows. `rule_version` is stored beside each row
+ * so a flag written under an older rule can be told from one written under today's.
+ */
+const CREATE_GYM_TRADE_FLAGS = `
+  CREATE TABLE IF NOT EXISTS gym_trade_flags (
+    trade_key    TEXT    NOT NULL,
+    flag         TEXT    NOT NULL,
+    rule_version INTEGER NOT NULL,
+    rule         TEXT,
+    measure      REAL,
+    cost_usd     REAL    NOT NULL,
+    computed_at  INTEGER NOT NULL,
+    PRIMARY KEY (trade_key, flag)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gym_trade_flags_flag ON gym_trade_flags(flag);
+`;
+
+/** One habit flag, as stored. */
+export interface GymTradeFlagRow {
+  trade_key: string;
+  flag: string;
+  rule_version: number;
+  rule: string | null;
+  measure: number | null;
+  cost_usd: number;
+  computed_at: number;
+}
+
 /** One segment's opening balance, as stored. */
 export interface GymSegmentBalanceRow {
   segment: number;
@@ -301,6 +333,7 @@ export class GymTradeStore {
     this.db.exec(CREATE_GYM_SETUPS);
     this.db.exec(CREATE_GYM_PENDING_TAG);
     this.db.exec(CREATE_GYM_SEGMENT_BALANCE);
+    this.db.exec(CREATE_GYM_TRADE_FLAGS);
     this.addLaterColumns();
     this.seedSetups();
     this.seedOpeningBalance();
@@ -591,6 +624,60 @@ export class GymTradeStore {
     const out: Record<number, number> = {};
     for (const r of this.segmentBalances()) out[r.segment] = r.opening_balance;
     return out;
+  }
+
+  /**
+   * Replaces the habit flags for exactly the trades given, in one transaction.
+   *
+   * **Idempotent by construction**: every flag belonging to those trades is removed first,
+   * then the new set written, so recomputing the same trades can only ever produce the same
+   * rows — never a second opinion sitting beside the first. Trades outside the list are
+   * untouched. Returns how many flags are now stored for them.
+   */
+  replaceFlags(tradeKeys: string[], flags: Array<Record<string, unknown>>): number {
+    const keys = tradeKeys.filter(k => typeof k === 'string' && k !== '');
+    if (keys.length === 0) return 0;
+    const del = this.db.prepare('DELETE FROM gym_trade_flags WHERE trade_key = ?');
+    const ins = this.db.prepare(
+      'INSERT OR REPLACE INTO gym_trade_flags '
+      + '(trade_key, flag, rule_version, rule, measure, cost_usd, computed_at) '
+      + 'VALUES (@trade_key, @flag, @rule_version, @rule, @measure, @cost_usd, @computed_at)');
+    const at = this.now();
+    const run = this.db.transaction(() => {
+      for (const k of keys) del.run(k);
+      let n = 0;
+      for (const f of flags) {
+        if (!keys.includes(String(f.trade_key))) continue;   // never write outside the batch
+        ins.run({
+          trade_key: String(f.trade_key), flag: String(f.flag),
+          rule_version: Number(f.rule_version) || 0, rule: f.rule ?? null,
+          measure: f.measure ?? null, cost_usd: Number(f.cost_usd) || 0, computed_at: at,
+        });
+        n += 1;
+      }
+      return n;
+    });
+    return run() as number;
+  }
+
+  /** Every habit flag on one trade. */
+  flagsFor(tradeKey: string): GymTradeFlagRow[] {
+    return this.db.prepare('SELECT * FROM gym_trade_flags WHERE trade_key=? ORDER BY flag')
+      .all(tradeKey) as GymTradeFlagRow[];
+  }
+
+  /** How many of each habit, and what each one cost in total, over a range of trading days. */
+  flagTotals(from?: string, to?: string): Array<{ flag: string; trades: number; cost_usd: number }> {
+    const where = from && to
+      ? 'JOIN gym_trades t ON t.trade_key = f.trade_key '
+        + 'WHERE t.session_date >= ? AND t.session_date <= ?'
+      : '';
+    const args = from && to ? [from, to] : [];
+    return this.db.prepare(`
+      SELECT f.flag, COUNT(*) AS trades, ROUND(SUM(f.cost_usd), 2) AS cost_usd
+      FROM gym_trade_flags f ${where}
+      GROUP BY f.flag ORDER BY cost_usd DESC
+    `).all(...args) as Array<{ flag: string; trades: number; cost_usd: number }>;
   }
 
   /** The setups Jim can pick from right now — retired ones are left out. */

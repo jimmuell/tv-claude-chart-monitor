@@ -1222,3 +1222,83 @@ test('the balances come back as a map periodPnl can read', () => {
   assert.deepStrictEqual(store.openingBalanceMap(), { 0: 1000, 1: 5000 });
   store.close();
 });
+
+// ── GYM-PSYCH-CALC: the habit flags, stored ───────────────────────────
+
+const psychLib = require(path.join(__dirname, '../../src/shared/gym-psych.js'));
+
+test('flags are stored against a trade and come back as they went in', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['f1', 'f2'] });
+  const flags = [{ trade_key: key, flag: psychLib.EARLY_EXIT, rule_version: 1,
+                   rule: 'closed by hand', measure: 17.5, cost_usd: 437.5 }];
+  assert.strictEqual(store.replaceFlags([key], flags), 1);
+  const got = store.flagsFor(key);
+  assert.strictEqual(got.length, 1);
+  assert.strictEqual(got[0].flag, psychLib.EARLY_EXIT);
+  assert.strictEqual(got[0].cost_usd, 437.5);
+  assert.strictEqual(got[0].measure, 17.5);
+  assert.ok(got[0].computed_at > 0);
+  store.close();
+});
+
+test('recomputing replaces a trade flags rather than doubling them', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['g1', 'g2'] });
+  const one = [{ trade_key: key, flag: psychLib.EARLY_EXIT, rule_version: 1,
+                 rule: 'x', measure: 5, cost_usd: 100 }];
+  store.replaceFlags([key], one);
+  store.replaceFlags([key], one);
+  assert.strictEqual(store.flagsFor(key).length, 1, 'the same input gives the same rows');
+
+  // A rule that no longer fires must take its flag away, not leave it behind.
+  store.replaceFlags([key], []);
+  assert.strictEqual(store.flagsFor(key).length, 0);
+  store.close();
+});
+
+test('recomputing one trade never touches another trade flags', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const a = saveOne(store, { orderIds: ['h1', 'h2'] });
+  const b = saveOne(store, { orderIds: ['h3', 'h4'], closeTime: '2026-12-09 09:00:00' });
+  store.replaceFlags([a, b], [
+    { trade_key: a, flag: psychLib.EARLY_EXIT, rule_version: 1, rule: 'x', measure: 5, cost_usd: 100 },
+    { trade_key: b, flag: psychLib.REVENGE, rule_version: 1, rule: 'y', measure: 2, cost_usd: 50 },
+  ]);
+  store.replaceFlags([a], []);
+  assert.strictEqual(store.flagsFor(a).length, 0);
+  assert.strictEqual(store.flagsFor(b).length, 1, "b was not in the batch, so b is untouched");
+  store.close();
+});
+
+test('a flag for a trade outside the batch is refused, not quietly written', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['i1', 'i2'] });
+  store.replaceFlags([key], [
+    { trade_key: key, flag: psychLib.EARLY_EXIT, rule_version: 1, rule: 'x', measure: 1, cost_usd: 1 },
+    { trade_key: 'someone-else', flag: psychLib.REVENGE, rule_version: 1, rule: 'y', measure: 1, cost_usd: 9 },
+  ]);
+  assert.strictEqual(store.flagsFor('someone-else').length, 0);
+  store.close();
+});
+
+test('the totals say how many of each habit and what each cost', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const a = saveOne(store, { orderIds: ['j1', 'j2'] });
+  const b = saveOne(store, { orderIds: ['j3', 'j4'], closeTime: '2026-12-09 09:00:00' });
+  store.replaceFlags([a, b], [
+    { trade_key: a, flag: psychLib.EARLY_EXIT, rule_version: 1, rule: 'x', measure: 5, cost_usd: 100 },
+    { trade_key: b, flag: psychLib.EARLY_EXIT, rule_version: 1, rule: 'x', measure: 4, cost_usd: 60 },
+    { trade_key: b, flag: psychLib.REVENGE, rule_version: 1, rule: 'y', measure: 2, cost_usd: 25 },
+  ]);
+  const totals = new Map(store.flagTotals().map(r => [r.flag, r]));
+  assert.strictEqual(totals.get(psychLib.EARLY_EXIT).trades, 2);
+  assert.strictEqual(totals.get(psychLib.EARLY_EXIT).cost_usd, 160);
+  assert.strictEqual(totals.get(psychLib.REVENGE).cost_usd, 25);
+  store.close();
+});
