@@ -1410,6 +1410,45 @@ function detectTradeSetups(): void {
   }
 }
 
+const gymCritique = sharedModule('gym-critique.js') as {
+  RULE_VERSION: number;
+  critiqueTrade: (input: unknown) => Record<string, unknown>;
+};
+const gymPsych = sharedModule('gym-psych.js') as {
+  flagsFor: (trades: unknown[], options?: unknown) => Array<Record<string, unknown>>;
+};
+
+/**
+ * Writes the fact-based critique for each trade that has not had one under the current
+ * wording (GYM-TRADE-CRITIQUE).
+ *
+ * No AI — fixed sentences and the numbers already stored. The habit flags are recomputed
+ * from `gym-psych.js` over the whole record first, because REVENGE and OVERSIZE need a
+ * trade's history to be judged at all, and then stored so the critique and the flags table
+ * can never disagree about the same trade.
+ */
+function critiqueTrades(): void {
+  if (!gymTrades) return;
+  try {
+    const pending = gymTrades.tradesNeedingCritique(gymCritique.RULE_VERSION, 25);
+    if (pending.length === 0) return;
+    const all = gymTrades.all() as unknown as Array<Record<string, unknown>>;
+    const flags = gymPsych.flagsFor(all);
+    const t = pending[0];
+    const mine = flags.filter(f => f.trade_key === t.trade_key);
+    gymTrades.replaceFlags([t.trade_key], mine);
+    const inputs = gymTrades.critiqueInputsFor(t.trade_key);
+    if (!inputs) return;
+    const out = gymCritique.critiqueTrade(inputs);
+    if (gymTrades.saveCritique(t.trade_key, out) > 0) {
+      console.log(`[gym-critique] ${t.exit_time} — ${out.verdict}`);
+    }
+  } catch (err) {
+    // A critique is a nicety; it must never stop the feed or the trading.
+    console.error('[gym-critique] could not write a critique —', (err as Error).message);
+  }
+}
+
 const gymExcursion = sharedModule('gym-excursion.js') as {
   excursionFor: (trade: unknown, bars: unknown[], opts?: unknown) => Record<string, unknown>;
   excursionRow: (result: unknown) => Record<string, unknown>;
@@ -1907,6 +1946,7 @@ app.on('ready', () => {
         snapshotTradeContext();
         measureTradeExcursions();
         detectTradeSetups();
+        critiqueTrades();
         return seen;
       },
       priceAll: (mode, opts)  => paperJournal!.priceAll(mode, opts),

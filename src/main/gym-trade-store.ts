@@ -285,6 +285,32 @@ export interface GymTradeSetupRow {
   detected_at: number;
 }
 
+/**
+ * The fact-based critique of one trade (GYM-TRADE-CRITIQUE). One row per trade, with
+ * `rule_version` stored so a critique written under older wording can be told apart — and
+ * re-critiquing under the same version replaces rather than adds.
+ */
+const CREATE_GYM_TRADE_CRITIQUE = `
+  CREATE TABLE IF NOT EXISTS gym_trade_critique (
+    trade_key    TEXT    PRIMARY KEY,
+    verdict      TEXT,
+    supports_json TEXT,
+    against_json  TEXT,
+    rule_version INTEGER NOT NULL,
+    written_at   INTEGER NOT NULL
+  );
+`;
+
+/** One stored critique. */
+export interface GymTradeCritiqueRow {
+  trade_key: string;
+  verdict: string | null;
+  supports_json: string | null;
+  against_json: string | null;
+  rule_version: number;
+  written_at: number;
+}
+
 /** One habit flag, as stored. */
 export interface GymTradeFlagRow {
   trade_key: string;
@@ -365,6 +391,7 @@ export class GymTradeStore {
     this.db.exec(CREATE_GYM_SEGMENT_BALANCE);
     this.db.exec(CREATE_GYM_TRADE_FLAGS);
     this.db.exec(CREATE_GYM_TRADE_SETUP);
+    this.db.exec(CREATE_GYM_TRADE_CRITIQUE);
     this.addLaterColumns();
     this.seedSetups();
     this.seedOpeningBalance();
@@ -740,6 +767,77 @@ export class GymTradeStore {
       SELECT label, COUNT(*) AS trades FROM gym_trade_setup
       GROUP BY label ORDER BY trades DESC
     `).all() as Array<{ label: string | null; trades: number }>;
+  }
+
+  /**
+   * Closed trades with no critique under the current wording, newest exit first. Every
+   * closed trade is offered — unlike the setup reading, a critique can be written from the
+   * trade alone, and a trade with no candles simply has fewer lines.
+   */
+  tradesNeedingCritique(ruleVersion: number, limit = 25): Array<{ trade_key: string;
+      exit_time: string | null }> {
+    return this.db.prepare(`
+      SELECT t.trade_key, t.exit_time FROM gym_trades t
+      LEFT JOIN gym_trade_critique c ON c.trade_key = t.trade_key AND c.rule_version = ?
+      WHERE c.trade_key IS NULL AND t.exit_time IS NOT NULL
+      ORDER BY t.exit_time DESC LIMIT ?
+    `).all(ruleVersion, limit) as Array<{ trade_key: string; exit_time: string | null }>;
+  }
+
+  /** Everything one critique needs, in one read: the trade, its setup, its context. */
+  critiqueInputsFor(tradeKey: string): Record<string, unknown> | null {
+    const row = this.db.prepare(`
+      SELECT t.*, s.label AS setup_label, s.reason AS setup_reason,
+             s.features_json AS setup_features,
+             x.ai_verdict, x.ai_direction, x.ai_age_minutes, x.minutes_since_open,
+             x.patterns_json, c.bars_json
+      FROM gym_trades t
+      LEFT JOIN gym_trade_setup s   ON s.trade_key = t.trade_key
+      LEFT JOIN gym_trade_context x ON x.trade_key = t.trade_key
+      LEFT JOIN gym_trade_candles c ON c.trade_key = t.trade_key
+      WHERE t.trade_key = ?
+    `).get(tradeKey) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const parse = (text: unknown): unknown => {
+      try { return text ? JSON.parse(String(text)) : null; } catch { return null; }
+    };
+    return {
+      trade: row,
+      // A setup nobody read is null, not an empty label — the critique omits the line.
+      setup: row.setup_label
+        ? { label: row.setup_label, reason: row.setup_reason, features: parse(row.setup_features) }
+        : null,
+      context: row.ai_verdict || row.patterns_json || row.minutes_since_open !== null
+        ? { ai_verdict: row.ai_verdict, ai_direction: row.ai_direction,
+            ai_age_minutes: row.ai_age_minutes, minutes_since_open: row.minutes_since_open,
+            patterns: parse(row.patterns_json) }
+        : null,
+      flags: this.flagsFor(tradeKey),
+      bars: parse(row.bars_json) ?? [],
+    };
+  }
+
+  /** Writes one trade's critique; the same wording twice replaces rather than doubles. */
+  saveCritique(tradeKey: string, critique: Record<string, unknown>): number {
+    return this.db.prepare(
+      'INSERT OR REPLACE INTO gym_trade_critique '
+      + '(trade_key, verdict, supports_json, against_json, rule_version, written_at) '
+      + 'VALUES (?, ?, ?, ?, ?, ?)')
+      .run(tradeKey, (critique.verdict as string) ?? null,
+        JSON.stringify(critique.supports ?? []), JSON.stringify(critique.against ?? []),
+        Number(critique.rule_version) || 0, this.now()).changes;
+  }
+
+  /** One trade's critique, with its two lists already parsed. */
+  critiqueFor(tradeKey: string): (GymTradeCritiqueRow & { supports: string[]; against: string[] }) | null {
+    const row = this.db.prepare('SELECT * FROM gym_trade_critique WHERE trade_key=?')
+      .get(tradeKey) as GymTradeCritiqueRow | undefined;
+    if (!row) return null;
+    const list = (text: string | null): string[] => {
+      try { const v = text ? JSON.parse(text) : []; return Array.isArray(v) ? v : []; }
+      catch { return []; }
+    };
+    return { ...row, supports: list(row.supports_json), against: list(row.against_json) };
   }
 
   /** Every habit flag on one trade. */

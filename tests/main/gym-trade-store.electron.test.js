@@ -1378,3 +1378,81 @@ test('a null label is stored as a null, so "could not read it" is not a setup', 
   assert.match(store.setupFor(key).reason, /no bars/);
   store.close();
 });
+
+// ── GYM-TRADE-CRITIQUE: what was for the trade and against it ──────────
+
+const critLib = require(path.join(__dirname, '../../src/shared/gym-critique.js'));
+
+test('a critique is stored and comes back with both lists', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['c1', 'c2'] });
+  store.saveCritique(key, { verdict: 'Trend pullback; made $137.85, held to target.',
+    supports: ['trend pullback: gave back 54%'], against: [],
+    rule_version: critLib.RULE_VERSION });
+  const got = store.critiqueFor(key);
+  assert.match(got.verdict, /held to target/);
+  assert.deepStrictEqual(got.supports, ['trend pullback: gave back 54%']);
+  assert.deepStrictEqual(got.against, [], 'an empty list stays an empty list');
+  assert.strictEqual(got.rule_version, critLib.RULE_VERSION);
+  store.close();
+});
+
+test('every closed trade is offered a critique, with or without candles', () => {
+  // Unlike the setup reading, a critique can be written from the trade alone.
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['c3', 'c4'] });
+  const v = critLib.RULE_VERSION;
+  assert.strictEqual(store.tradesNeedingCritique(v).length, 1, 'no candles, still offered');
+  store.saveCritique(key, { verdict: 'x', supports: [], against: [], rule_version: v });
+  assert.strictEqual(store.tradesNeedingCritique(v).length, 0);
+  assert.strictEqual(store.tradesNeedingCritique(v + 1).length, 1, 'new wording, read again');
+  store.close();
+});
+
+test('the inputs come back in one read, with absent pieces as null not empty shells', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['c5', 'c6'] });
+  const bare = store.critiqueInputsFor(key);
+  assert.ok(bare.trade, 'the trade is always there');
+  assert.strictEqual(bare.setup, null, 'nobody read a setup, so there is no setup');
+  assert.strictEqual(bare.context, null);
+  assert.deepStrictEqual(bare.flags, []);
+  assert.deepStrictEqual(bare.bars, []);
+
+  store.saveSetup(key, { label: detectLib.BREAKOUT, reason: 'above the 15-bar high',
+    features: { windowHigh: 7001 }, rule_version: detectLib.RULE_VERSION });
+  const withSetup = store.critiqueInputsFor(key);
+  assert.strictEqual(withSetup.setup.label, detectLib.BREAKOUT);
+  assert.strictEqual(withSetup.setup.features.windowHigh, 7001);
+  store.close();
+});
+
+test('the critique reads the habit flags that gym-psych already wrote', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['c7', 'c8'] });
+  store.replaceFlags([key], [{ trade_key: key, flag: psychLib.EARLY_EXIT, rule_version: 1,
+    rule: 'closed by hand, then price ran 17.5 more points', measure: 17.5, cost_usd: 437.5 }]);
+  const inputs = store.critiqueInputsFor(key);
+  assert.strictEqual(inputs.flags.length, 1);
+  const out = critLib.critiqueTrade(inputs);
+  assert.match(out.against.join(' '), /\$437\.50/, 'and the cost reaches the critique');
+  store.close();
+});
+
+test('a critique written end to end from the store reads as sentences', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['c9', 'c10'] });
+  const out = critLib.critiqueTrade(store.critiqueInputsFor(key));
+  store.saveCritique(key, out);
+  const got = store.critiqueFor(key);
+  assert.ok(got.verdict.length > 0 && got.verdict.length <= critLib.VERDICT_MAX);
+  for (const line of got.supports.concat(got.against)) {
+    assert.ok(!/unknown|null|undefined|NaN/i.test(line), `filler leaked: "${line}"`);
+  }
+  store.close();
+});
