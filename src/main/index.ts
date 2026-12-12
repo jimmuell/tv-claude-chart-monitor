@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, dialog, shell } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, dialog, shell, Notification } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { runAnalysis, getSnapshot, disconnect, setStatusCallback, setCdpPort, setApiKeyOverride, resetConnection, getKeyStatus, evalPage, setLessonsProvider, getPricePollExpr, peekBars, getActiveModelId, connectionState, setAiAnalysisEnabled } from './bridge';
@@ -22,6 +22,7 @@ import { createManualAnalysis } from './manual-analysis';
 import { TradeStore } from './trade-store';
 import { GymTradeStore } from './gym-trade-store';
 import { createSetupApi } from './gym-setup-api';
+import { GymBackup, PRE_RESET, MANUAL } from './gym-backup';
 import { analysisErrorPayload } from './status-payload';
 import { runStartupStep, startupFailureText, type StartupFailure } from './startup-guard';
 import { RecommendationStore } from './recommendation-store';
@@ -144,6 +145,8 @@ let ledgerStore:      DailyLedgerStore | null = null;
 let paperJournal:     PaperJournalStore | null = null;
 // GYM-TRADE-STORE: the permanent record every later TradingGYM feature reads from.
 let gymTrades:        GymTradeStore     | null = null;
+// GYM-BACKUP: copies of gym.db and paper-fills.json, the only record Jim has.
+let gymBackup:        GymBackup         | null = null;
 // GYM-TAG-BUTTON: the one surface the panel uses for setups and tags. Every IPC handler
 // below forwards to this, which is what makes the handlers testable (gym-setup-api.ts).
 const setupApi = createSetupApi({
@@ -207,6 +210,8 @@ function trayMenuActions(): Record<string, (checked: boolean) => void> {
       rebuildMenu();
     },
     pnlWindow:     () => openPnlWindow(),
+    // GYM-BACKUP: one click copies gym.db and paper-fills.json, and says where they went.
+    saveRecord:    () => saveTradingRecordNow(),
     paperMode:     (checked) => setPaperMode(checked),
     autoOffHours:  (checked) => setAutoOffHours(checked),
     openLogFolder: () => { void shell.openPath(logDir()); },
@@ -1405,6 +1410,46 @@ function measureTradeExcursions(): void {
   }
 }
 
+/**
+ * "Save trading record now" from the tray: one copy, and a notification saying where it
+ * went. Jim asked for it, so he is told the answer either way rather than having to look.
+ */
+function saveTradingRecordNow(): void {
+  const made = gymBackup?.backupNow(MANUAL);
+  if (made?.ok) {
+    console.log(`[gym-backup] manual copy — ${made.folder}`);
+    const kb = Math.round(made.files.reduce((n, f) => n + f.bytes, 0) / 1024);
+    new Notification({
+      title: 'Trading record saved',
+      body: `${made.files.length} file${made.files.length === 1 ? '' : 's'}, ${kb} KB\n`
+        + path.basename(made.folder ?? ''),
+    }).show();
+  } else {
+    const why = made?.error ?? 'the trade record is not open';
+    console.error(`[gym-backup] manual copy failed — ${why}`);
+    new Notification({ title: "Trading record NOT saved", body: why }).show();
+  }
+}
+
+/**
+ * Takes the day's copy of the trading record if today has not had one (GYM-BACKUP).
+ *
+ * Checked every minute rather than fired by a 17:00 timer, because a timer misses the day
+ * entirely whenever TVCM was not running at 17:00 — which is most days. "Has today had one
+ * yet?" is true on the first start after the roll as well as at the roll itself.
+ */
+function takeDailyBackup(): void {
+  try {
+    const made = gymBackup?.backupDailyIfDue();
+    if (made) {
+      console.log(`[gym-backup] daily copy of the trading record — ${made.folder}`);
+    }
+  } catch (err) {
+    // A backup that fails must never stop the app trading.
+    console.error('[gym-backup] daily copy failed —', (err as Error).message);
+  }
+}
+
 const unreachableTrades = new Set<string>();
 /** How many unreachable trades have been reported, so the count logs on change only. */
 let unreachableSaid = 0;
@@ -1761,8 +1806,20 @@ app.on('ready', () => {
   correctionsStore = new CorrectionsStore(app.getPath('userData'));
   ledgerStore      = new DailyLedgerStore(app.getPath('userData'));
   // Paper only, enforced inside the store as well as at every call site.
-  paperJournal     = new PaperJournalStore(app.getPath('userData'));
+  // GYM-BACKUP: gym.db and paper-fills.json are the only copies of Jim's trading record.
+  // Built before the journal, because the journal's reset hook calls it.
   gymTrades        = new GymTradeStore(app.getPath('userData'));
+  gymBackup        = new GymBackup({
+    userDataPath: app.getPath('userData'),
+    database:     () => gymTrades?.database ?? null,
+  });
+  paperJournal     = new PaperJournalStore(app.getPath('userData'), undefined, () => {
+    // Runs while paper-fills.json on disk is still the pre-reset one.
+    const made = gymBackup?.backupNow(PRE_RESET);
+    if (made?.ok) console.log(`[gym-backup] copied the record before a paper reset — ${made.folder}`);
+    else console.error(`[gym-backup] could not copy before the reset — ${made?.error ?? 'no backup'}`);
+  });
+  takeDailyBackup();
   // GYM-TRADE-STORE: everything priceAll already knows about, written down once at
   // startup. Re-running it is free — the trade key makes a second write a no-op — so a
   // restart is how a record missed while TVCM was shut is picked up.
@@ -1822,7 +1879,7 @@ app.on('ready', () => {
   refreshTrayTitle();
   // The title also has to change on its own: the stale marker appears with the
   // passage of time, and the session rolls over at 17:00 CT with nothing happening.
-  trayTitleTimer = setInterval(refreshTrayTitle, 60_000);
+  trayTitleTimer = setInterval(() => { refreshTrayTitle(); takeDailyBackup(); }, 60_000);
 
   // TVCM-61: the mode line ages (its clock, the window closing, the market shutting), and
   // the off-hours switch has to expire even when no analysis is running to notice.

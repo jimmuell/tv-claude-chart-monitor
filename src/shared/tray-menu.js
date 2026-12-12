@@ -31,6 +31,9 @@ function trayMenuTemplate(state) {
     // Paper mode lives at the top level because the only other in-app place to change
     // it is the analyzer panel, and showing the panel starts analyses.
     { id: 'paperMode',   label: 'Paper mode', type: 'checkbox', checked: !!s.paperMode },
+    // GYM-BACKUP: beside the P&L window rather than under Troubleshooting, because
+    // protecting the record is something Jim does on purpose, not when something is wrong.
+    { id: 'saveRecord',  label: 'Save trading record now' },
     { type: 'separator' },
     {
       id: 'troubleshooting',

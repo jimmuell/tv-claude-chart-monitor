@@ -132,3 +132,44 @@ test('an unreadable journal file is a fresh journal, not an exception', () => {
   store.observe('paper', reading(TRADE_A));
   assert.strictEqual(store.priceAll('paper', RATE).sessions[0].grossPnl, 50);
 });
+
+// ── GYM-BACKUP: a copy is taken BEFORE a reset is written ──────────────
+
+test('the pre-reset hook runs before the reset is written to disk', () => {
+  // A paper reset is the one moment with no undo. The backup has to see the journal as it
+  // was, so the hook is asserted against what is ON DISK when it runs, not against a flag.
+  const dir = tmpDir();
+  const seen = [];
+  const store = new PaperJournalStore(dir, () => {},
+    () => {
+      // The reset itself is what the file gains: a second segment and a resets entry.
+      // Counting fills would NOT distinguish the two orderings, because TVCM keeps the
+      // lost fills either way — a copy taken afterwards would look identical.
+      let onDisk = null;
+      try { onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'paper-fills.json'), 'utf8')); }
+      catch { /* no file yet */ }
+      const j = pj.normalise(onDisk, null);
+      seen.push({ fills: j.fills.length, segments: j.segments.length, resets: j.resets.length });
+    });
+
+  store.observe('paper', reading(TRADE_A));
+  assert.strictEqual(seen.length, 0, 'an ordinary reading is not a reset');
+
+  const reset = store.observe('paper', reading([], { at: Date.parse('2026-11-20T19:42:00Z') }));
+  assert.ok(reset, 'the reset still happens');
+  assert.deepStrictEqual(seen, [{ fills: 2, segments: 1, resets: 0 }],
+    'the copy was taken while the file still knew nothing of the reset');
+
+  const after = pj.normalise(
+    JSON.parse(fs.readFileSync(path.join(dir, 'paper-fills.json'), 'utf8')), null);
+  assert.strictEqual(after.resets.length, 1, 'and the reset was recorded straight afterwards');
+  assert.strictEqual(after.fills.length, 2, 'with the lost fills kept, as they always were');
+});
+
+test('a hook that throws cannot stop the journal recording the reset', () => {
+  const dir = tmpDir();
+  const store = new PaperJournalStore(dir, () => {}, () => { throw new Error('disk full'); });
+  store.observe('paper', reading(TRADE_A));
+  const reset = store.observe('paper', reading([], { at: Date.parse('2026-11-20T19:42:00Z') }));
+  assert.ok(reset, 'a failed backup must never cost Jim the record it was protecting');
+});

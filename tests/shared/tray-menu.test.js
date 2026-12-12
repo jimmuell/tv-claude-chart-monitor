@@ -15,7 +15,8 @@ test('the top level offers the panel, P&L and Troubleshooting', () => {
   const t = trayMenuTemplate({ panelVisible: false, alwaysOnTop: true });
   assert.deepStrictEqual(labels(t), [
     'Show Panel', 'Refresh Now', 'Always on Top',
-    'Order History & P&L', 'Paper mode', 'Troubleshooting', 'Quit',
+    'Order History & P&L', 'Paper mode', 'Save trading record now',
+    'Troubleshooting', 'Quit',
   ]);
 });
 
@@ -188,4 +189,21 @@ test('Refresh Now goes through the manual path, not the scheduler', () => {
   assert.ok(!/refreshNow:\s*\(\)\s*=>\s*scheduler\?\.triggerNow\(\)/.test(index),
     'Refresh Now must never be wired straight to the scheduler again');
   assert.match(index, /refreshNow:\s*\(\)\s*=>\s*\{\s*void manualAnalysis\.run\(\)/);
+});
+
+// ── GYM-BACKUP: one click copies the trading record ───────────────────
+
+test('the menu offers a one-click copy of the trading record', () => {
+  // It sits beside Order History & P&L rather than under Troubleshooting: protecting the
+  // record is something Jim does on purpose, not something he does when something is wrong.
+  const ids = menuItemIds(trayMenuTemplate({}));
+  assert.ok(ids.includes('saveRecord'), 'the item must exist at the top level');
+  const item = trayMenuTemplate({}).find(i => i.id === 'saveRecord');
+  assert.match(item.label, /save trading record now/i);
+});
+
+test('the copy item is never hidden by state, because a backup is always allowed', () => {
+  for (const state of [{}, { paperMode: true }, { panelVisible: true }, { modeLine: 'x' }]) {
+    assert.ok(menuItemIds(trayMenuTemplate(state)).includes('saveRecord'), JSON.stringify(state));
+  }
 });

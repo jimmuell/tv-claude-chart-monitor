@@ -24,10 +24,14 @@ export class PaperJournalStore {
   private dir: string;
   private cache: Record<string, unknown> | null = null;
   private log: (line: string) => void;
+  private beforeReset: ((reset: Record<string, unknown>) => void) | null;
 
-  constructor(userDataDir: string, log?: (line: string) => void) {
+  constructor(userDataDir: string, log?: (line: string) => void,
+              beforeReset?: (reset: Record<string, unknown>) => void) {
     this.dir = userDataDir;
     this.log = log ?? ((l) => console.log(l));
+    // GYM-BACKUP: called while the journal on disk is still the pre-reset one.
+    this.beforeReset = beforeReset ?? null;
   }
 
   /** The journal file's full path. */
@@ -72,6 +76,13 @@ export class PaperJournalStore {
   observe(mode: 'live' | 'paper', input: Record<string, unknown>): Record<string, unknown> | null {
     if (!this.isPaper(mode)) return null;
     const out = paperJournal.observe(this.get(mode), input);
+    // GYM-BACKUP: a paper reset is the one event with no undo, so the copy is taken here —
+    // BEFORE the write below replaces what is on disk. A backup that fails must never cost
+    // Jim the record it was protecting, so it cannot stop the reset being recorded.
+    if (out.reset && this.beforeReset) {
+      try { this.beforeReset(out.reset as Record<string, unknown>); }
+      catch (err) { this.log(`[paper-journal] backup before reset failed — ${(err as Error).message}`); }
+    }
     if (out.added > 0 || out.reset || out.accountChanged) this.save(mode, out.journal);
     if (out.accountChanged) {
       this.log('[paper-journal] the paper account changed — the journal starts again under the new id');
