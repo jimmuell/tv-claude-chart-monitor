@@ -1302,3 +1302,79 @@ test('the totals say how many of each habit and what each cost', () => {
   assert.strictEqual(totals.get(psychLib.REVENGE).cost_usd, 25);
   store.close();
 });
+
+// ── GYM-SETUP-DETECT: the setup the app read off the chart ─────────────
+
+const detectLib = require(path.join(__dirname, '../../src/shared/gym-setup-detect.js'));
+
+test('a detected setup is stored and comes back with its numbers', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['s1', 's2'] });
+  store.saveSetup(key, { label: detectLib.BREAKOUT, reason: 'above the 15-bar high',
+                         features: { windowHigh: 7001, barsUsed: 30 },
+                         rule_version: detectLib.RULE_VERSION });
+  const got = store.setupFor(key);
+  assert.strictEqual(got.label, detectLib.BREAKOUT);
+  assert.match(got.reason, /15-bar high/);
+  assert.strictEqual(got.features.windowHigh, 7001);
+  assert.strictEqual(got.rule_version, detectLib.RULE_VERSION);
+  assert.ok(got.detected_at > 0);
+  store.close();
+});
+
+test("the app's reading never touches Jim's own tag", () => {
+  // Two different opinions about one trade. Both are kept; neither overwrites the other.
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['s3', 's4'] });
+  const setupId = store.activeSetups()[0].id;
+  store.tagTrade(key, setupId);
+  store.saveSetup(key, { label: detectLib.REVERSAL, reason: 'x', features: {},
+                         rule_version: detectLib.RULE_VERSION });
+  assert.strictEqual(store.all().find(t => t.trade_key === key).setup_id, setupId,
+    "his tag is untouched by what the app read");
+  assert.strictEqual(store.setupFor(key).label, detectLib.REVERSAL);
+  store.close();
+});
+
+test('re-detecting under the same rules replaces the reading, never doubles it', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['s5', 's6'] });
+  const v = detectLib.RULE_VERSION;
+  store.saveSetup(key, { label: detectLib.BREAKOUT, reason: 'a', features: {}, rule_version: v });
+  store.saveSetup(key, { label: detectLib.RANGE_FADE, reason: 'b', features: {}, rule_version: v });
+  assert.strictEqual(store.setupCounts().reduce((n, r) => n + r.trades, 0), 1);
+  assert.strictEqual(store.setupFor(key).label, detectLib.RANGE_FADE);
+  store.close();
+});
+
+test('only trades with bars are offered for detection, and only once per rule version', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const v = detectLib.RULE_VERSION;
+  const key = saveOne(store, { orderIds: ['s7', 's8'] });
+  assert.strictEqual(store.tradesNeedingSetup(v).length, 0, 'no snapshot, nothing to read');
+
+  const t0 = 1796900000 - (1796900000 % 60);
+  const all = barsFrom(t0, 100);
+  store.saveCandles(gcLib.snapshotRow(key, '1', gcLib.windowFor(all, all[50].time, all[55].time)));
+  assert.strictEqual(store.tradesNeedingSetup(v).length, 1);
+
+  store.saveSetup(key, { label: detectLib.UNCLASSIFIED, reason: 'x', features: {}, rule_version: v });
+  assert.strictEqual(store.tradesNeedingSetup(v).length, 0, 'already read');
+  assert.strictEqual(store.tradesNeedingSetup(v + 1).length, 1, 'but a new rule reads it again');
+  store.close();
+});
+
+test('a null label is stored as a null, so "could not read it" is not a setup', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['s9', 's10'] });
+  store.saveSetup(key, { label: null, reason: 'no bars saved before this entry',
+                         features: { barsUsed: 0 }, rule_version: detectLib.RULE_VERSION });
+  assert.strictEqual(store.setupFor(key).label, null);
+  assert.match(store.setupFor(key).reason, /no bars/);
+  store.close();
+});

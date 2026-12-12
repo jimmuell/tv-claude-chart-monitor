@@ -255,6 +255,36 @@ const CREATE_GYM_TRADE_FLAGS = `
   CREATE INDEX IF NOT EXISTS idx_gym_trade_flags_flag ON gym_trade_flags(flag);
 `;
 
+/**
+ * The setup the app read off the chart for a trade (GYM-SETUP-DETECT).
+ *
+ * Separate from `gym_trades.setup_id`, which is Jim's own tag: the app's reading and his
+ * must never overwrite each other. `trade_key` is the key, so one reading per trade, and
+ * `rule_version` is stored so a label written under an older rule can be told apart —
+ * and re-detecting under the same version is a no-op.
+ */
+const CREATE_GYM_TRADE_SETUP = `
+  CREATE TABLE IF NOT EXISTS gym_trade_setup (
+    trade_key    TEXT    PRIMARY KEY,
+    label        TEXT,
+    reason       TEXT,
+    features_json TEXT,
+    rule_version INTEGER NOT NULL,
+    detected_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_gym_trade_setup_label ON gym_trade_setup(label);
+`;
+
+/** One detected setup, as stored. */
+export interface GymTradeSetupRow {
+  trade_key: string;
+  label: string | null;
+  reason: string | null;
+  features_json: string | null;
+  rule_version: number;
+  detected_at: number;
+}
+
 /** One habit flag, as stored. */
 export interface GymTradeFlagRow {
   trade_key: string;
@@ -334,6 +364,7 @@ export class GymTradeStore {
     this.db.exec(CREATE_GYM_PENDING_TAG);
     this.db.exec(CREATE_GYM_SEGMENT_BALANCE);
     this.db.exec(CREATE_GYM_TRADE_FLAGS);
+    this.db.exec(CREATE_GYM_TRADE_SETUP);
     this.addLaterColumns();
     this.seedSetups();
     this.seedOpeningBalance();
@@ -658,6 +689,57 @@ export class GymTradeStore {
       return n;
     });
     return run() as number;
+  }
+
+  /**
+   * Trades with candles but no setup reading under the current rules, newest exit first.
+   * A trade with no snapshot is never offered — there are no bars to read a setup from.
+   */
+  tradesNeedingSetup(ruleVersion: number, limit = 25): Array<{ trade_key: string;
+      side: string | null; entry_price: number | null; entry_time: string | null }> {
+    return this.db.prepare(`
+      SELECT t.trade_key, t.side, t.entry_price, t.entry_time
+      FROM gym_trades t
+      JOIN gym_trade_candles c ON c.trade_key = t.trade_key
+      LEFT JOIN gym_trade_setup s ON s.trade_key = t.trade_key AND s.rule_version = ?
+      WHERE s.trade_key IS NULL AND c.bar_count > 0
+      ORDER BY t.exit_time DESC LIMIT ?
+    `).all(ruleVersion, limit) as Array<{ trade_key: string; side: string | null;
+      entry_price: number | null; entry_time: string | null }>;
+  }
+
+  /**
+   * Writes one trade's detected setup. **Never touches `gym_trades.setup_id`** — that is
+   * Jim's own tag and this is the app's reading; they are different opinions and both are
+   * kept. Re-detecting under the same rule version replaces the row rather than adding one.
+   */
+  saveSetup(tradeKey: string, found: Record<string, unknown>): number {
+    return this.db.prepare(
+      'INSERT OR REPLACE INTO gym_trade_setup '
+      + '(trade_key, label, reason, features_json, rule_version, detected_at) '
+      + 'VALUES (?, ?, ?, ?, ?, ?)')
+      .run(tradeKey, (found.label as string) ?? null, (found.reason as string) ?? null,
+        found.features ? JSON.stringify(found.features) : null,
+        Number(found.rule_version) || 0, this.now()).changes;
+  }
+
+  /** One trade's detected setup, with its features already parsed. */
+  setupFor(tradeKey: string): (GymTradeSetupRow & { features: unknown }) | null {
+    const row = this.db.prepare('SELECT * FROM gym_trade_setup WHERE trade_key=?')
+      .get(tradeKey) as GymTradeSetupRow | undefined;
+    if (!row) return null;
+    let features: unknown = null;
+    try { features = row.features_json ? JSON.parse(row.features_json) : null; }
+    catch { /* a row this build cannot read keeps its label, loses its numbers */ }
+    return { ...row, features };
+  }
+
+  /** How many trades got each label — the shape of how Jim actually trades. */
+  setupCounts(): Array<{ label: string | null; trades: number }> {
+    return this.db.prepare(`
+      SELECT label, COUNT(*) AS trades FROM gym_trade_setup
+      GROUP BY label ORDER BY trades DESC
+    `).all() as Array<{ label: string | null; trades: number }>;
   }
 
   /** Every habit flag on one trade. */

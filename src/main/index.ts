@@ -1376,6 +1376,40 @@ function snapshotTradeContext(): void {
   }
 }
 
+const gymSetupDetect = sharedModule('gym-setup-detect.js') as {
+  RULE_VERSION: number;
+  detectSetup: (trade: unknown, bars: unknown[], context: unknown) => Record<string, unknown>;
+};
+
+/**
+ * Reads the setup off the chart for each trade that has bars but no reading yet
+ * (GYM-SETUP-DETECT).
+ *
+ * Rules only — no AI call, and only bars from before the entry candle. One trade per pass,
+ * like the snapshotters it follows, and it never touches `gym_trades.setup_id`: that is
+ * Jim's own tag and this is the app's opinion.
+ */
+function detectTradeSetups(): void {
+  if (!gymTrades) return;
+  try {
+    for (const t of gymTrades.tradesNeedingSetup(gymSetupDetect.RULE_VERSION, 25)) {
+      const snap = gymTrades.candlesFor(t.trade_key) as { bars?: unknown[] } | null;
+      if (!snap || !Array.isArray(snap.bars) || snap.bars.length === 0) continue;
+      const found = gymSetupDetect.detectSetup({
+        trade_key: t.trade_key, side: t.side, entry_price: t.entry_price,
+        entry_time_seconds: gymCandles.stampToEpochSeconds(t.entry_time),
+      }, snap.bars, {});
+      if (gymTrades.saveSetup(t.trade_key, found) > 0 && found.label) {
+        console.log(`[gym-setup] ${t.entry_time} ${t.side} — ${found.label}: ${found.reason}`);
+      }
+      return;   // one per pass
+    }
+  } catch (err) {
+    // Naming a setup is a nicety; it must never stop the feed or the trading.
+    console.error('[gym-setup] could not read a setup —', (err as Error).message);
+  }
+}
+
 const gymExcursion = sharedModule('gym-excursion.js') as {
   excursionFor: (trade: unknown, bars: unknown[], opts?: unknown) => Record<string, unknown>;
   excursionRow: (result: unknown) => Record<string, unknown>;
@@ -1872,6 +1906,7 @@ app.on('ready', () => {
         void snapshotTradeCandles();
         snapshotTradeContext();
         measureTradeExcursions();
+        detectTradeSetups();
         return seen;
       },
       priceAll: (mode, opts)  => paperJournal!.priceAll(mode, opts),
