@@ -446,3 +446,13 @@ body {
 .period-days th:first-child, .period-days td:first-child { text-align: left; }
 .period-days td { padding: 5px 8px; text-align: right; font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--border); }
 .period-days tr.quiet td { color: var(--text-secondary); opacity: 0.55; }
+
+/* GYM-REPORT-XLSX — save this period as a spreadsheet. */
+.period-export {
+  padding: 4px 10px; font-size: 12px; font-family: inherit; cursor: pointer;
+  color: var(--text-primary); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 12px;
+}
+.period-export:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.period-export:disabled { opacity: 0.5; cursor: default; }
+.period-exported { margin: 6px 0 0; font-size: 11px; color: var(--text-secondary); word-break: break-all; }

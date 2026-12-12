@@ -61,6 +61,8 @@ export const PaperPeriod: React.FC = () => {
   const [balances, setBalances] = useState<GymSegmentBalance[]>([]);
   const [entry, setEntry] = useState('');
   const [note, setNote] = useState<string | null>(null);
+  const [exported, setExported] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     void window.pnlApi.getTradingDay().then((d) => {
@@ -89,6 +91,16 @@ export const PaperPeriod: React.FC = () => {
     if (r.ok) { setEntry(''); const x = rangeFor(key, today ?? '', custom); await load(x.from, x.to); }
   };
 
+  /** GYM-REPORT-XLSX: writes this exact period to ~/Documents/TradingGYM Reports. */
+  const exportXlsx = async () => {
+    if (!data?.ok || exporting) return;
+    setExporting(true);
+    setExported(null);
+    const r = await window.pnlApi.exportPeriodXlsx(String(data.from), String(data.to));
+    setExported(r.ok ? `Saved ${r.tradeRows} trades to ${r.filePath}` : `Not saved — ${r.error}`);
+    setExporting(false);
+  };
+
   if (!today) return <div className="period-empty">Reading the trading day…</div>;
   if (!data) return <div className="period-empty">Loading…</div>;
   if (!data.ok) return <div className="period-empty">{data.error}</div>;
@@ -115,7 +127,13 @@ export const PaperPeriod: React.FC = () => {
         )}
         <span className="period-span">{d.from} → {d.to} · {d.tradedDays} trading day
           {d.tradedDays === 1 ? '' : 's'} with trades</span>
+        <button className="period-export" onClick={() => void exportXlsx()} disabled={exporting}
+                title="Save this period as a spreadsheet in Documents/TradingGYM Reports">
+          {exporting ? 'Saving…' : 'Export spreadsheet'}
+        </button>
       </nav>
+
+      {exported && <p className="period-exported">{exported}</p>}
 
       <section className="period-cards">
         <div className="period-card">

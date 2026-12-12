@@ -81,6 +81,8 @@ export const IPC = {
   GYM_BALANCES_GET:          'gymPnl:balances',
   GYM_BALANCE_SET:           'gymPnl:setBalance',
   GYM_TODAY:                 'gymPnl:today',
+  /** GYM-REPORT-XLSX: write the period report as a spreadsheet Jim can keep. */
+  GYM_EXPORT_XLSX:           'gymPnl:exportXlsx',
 } as const;
 
 // ---------------------------------------------------------------------------

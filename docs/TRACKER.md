@@ -45,9 +45,9 @@ Source of truth for what is built, in progress and next. Product spec: `docs/PRD
 |---|---|---|---|---|
 | GYM-PNL-CALC | P&L numbers for any day/week/month/range: balances, gross, fees, net, contracts, largest win/loss, drawdown, resets | 83 | done | 2026-12-12 — pure periodPnl() in src/shared/gym-pnl.js, 18 tests. Real data: 12-09 gross $1,653.75, 12-11 gross $1,768.75 / fees $312.70, 3-day range net $3,547.35 and a starting balance of exactly $1,000.00. Balances chain on GROSS (TradingView paper charges no commission) and refuse across a reset; a null balance is no balance, never $0.00 |
 | GYM-PNL-VIEW | See the P&L for any period in the P&L window | 84 | done | 2026-12-12 — new 'Paper period' tab in the existing P&L window: Today / This week / This month / Custom, every periodPnl field in plain words and a by-day table. Balances come from a new gym_segment_balance table (segment 0 seeded $1,000, Jim can enter one for a segment after a reset; never guessed). Verified live for 12-09..12-11: start $1,000.00, end $5,261.25, gross $4,261.25, fees $713.90, net $3,547.35. The live AMP tabs are untouched |
-| GYM-REPORT-XLSX | Export a period report as a spreadsheet | | todo | |
-| GYM-REPORT-PDF | Print a period report as a PDF (under a minute) | | todo | |
-| GYM-PSYCH-FLAGS | Flag early exits, moved stops, revenge trades, oversizing — with the dollar cost | | todo | |
+| GYM-REPORT-XLSX | Export a period report as a spreadsheet | 85 | done | 2026-12-12 — 'Export spreadsheet' in the Paper period tab writes three sheets (Summary, By day, Trades) to ~/Documents/TradingGYM Reports, real number cells, frozen header, unknown blank not 0, never overwriting. Verified live via the button for 12-09..12-11: 113 trade rows, gross $4,261.25, fees $713.90, net $3,547.35. Writer is exceljs — the first library tried (write-excel-file) pulls an ESM-only dep and stopped TVCM starting |
+| GYM-REPORT-PDF | Print a period report as a PDF (under a minute) | 86 | todo | Prompt written (queued) |
+| GYM-PSYCH-FLAGS | Flag early exits, moved stops, revenge trades, oversizing — with the dollar cost | 87 | todo | Prompt written (queued) as GYM-PSYCH-CALC |
 | GYM-TRADE-CARD | One trade's page: chart window, exit type, context, max move, flags | | todo | |
 | GYM-PANEL-MOCKUPS | Cleaner panel — mockups by Chat for Jim's approval before any build | | todo | |
 

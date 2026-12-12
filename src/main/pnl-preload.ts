@@ -44,6 +44,10 @@ contextBridge.exposeInMainWorld('pnlApi', {
   // TVCM-66: Add answers with what actually happened, not just the stored row.
   addCorrection: (c: unknown): Promise<{ correction: Correction | null;
     outcome: { ok: boolean; reason: string | null } }> => ipcRenderer.invoke(IPC.CORRECTION_ADD, c),
+  /** GYM-REPORT-XLSX: writes the period as a spreadsheet and says where it went. */
+  exportPeriodXlsx: (from: string, to: string): Promise<{ ok: boolean; filePath: string | null;
+    folder: string; sheets: string[]; tradeRows: number; error: string | null }> =>
+    ipcRenderer.invoke(IPC.GYM_EXPORT_XLSX, from, to),
   /** Which trading day it is — the 17:00 rule lives in main, never in the window. */
   getTradingDay: (): Promise<string | null> => ipcRenderer.invoke(IPC.GYM_TODAY),
   /** GYM-PNL-VIEW: every figure for a range of trading days, in one read. */

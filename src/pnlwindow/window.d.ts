@@ -21,6 +21,8 @@ declare global {
       removeCorrection(id: string): Promise<void>;
       /** GYM-PNL-VIEW: the period report, and the opening balances behind its figures. */
       getTradingDay(): Promise<string | null>;
+      exportPeriodXlsx(from: string, to: string): Promise<{ ok: boolean; filePath: string | null;
+        folder: string; sheets: string[]; tradeRows: number; error: string | null }>;
       getPeriodPnl(from: string, to: string): Promise<GymPeriodPnl>;
       getSegmentBalances(): Promise<GymSegmentBalance[]>;
       setSegmentBalance(segment: number, amount: number):

@@ -23,6 +23,7 @@ import { TradeStore } from './trade-store';
 import { GymTradeStore } from './gym-trade-store';
 import { createSetupApi } from './gym-setup-api';
 import { createPnlApi } from './gym-pnl-api';
+import { buildPeriodWorkbook } from './gym-report-xlsx';
 import { GymBackup, PRE_RESET, MANUAL } from './gym-backup';
 import { analysisErrorPayload } from './status-payload';
 import { runStartupStep, startupFailureText, type StartupFailure } from './startup-guard';
@@ -2086,6 +2087,12 @@ app.on('ready', () => {
   ipcMain.handle(IPC.GYM_BALANCE_SET, (_e, segment: number, amount: unknown) =>
     pnlApi.setBalance(segment, amount));
   ipcMain.handle(IPC.GYM_TODAY, () => pnlApi.today());
+  // GYM-REPORT-XLSX: the same period, as a spreadsheet. It only ever creates a file.
+  ipcMain.handle(IPC.GYM_EXPORT_XLSX, (_e, from: string, to: string) =>
+    buildPeriodWorkbook({
+      store:  () => gymTrades,
+      resets: () => ((paperJournal?.get('paper') as { resets?: unknown[] })?.resets ?? []),
+    }, from, to));
 
   ipcMain.handle(IPC.CORRECTION_REMOVE, (_e, id: string) => {
     correctionsStore?.remove(paperMode() ? 'paper' : 'live', id);
