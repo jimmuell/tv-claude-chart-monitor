@@ -66,11 +66,27 @@ export const IPC = {
   AI_WINDOW_STATUS_PUSH:     'ai:windowStatusPush',
   /** TVCM-64: Jim changed the chart's timeframe or symbol — TVCM's marks were stale. */
   CHART_CHANGED:             'chart:changed',
+  /** GYM-SETUP-LIST: Jim's own short list of setups a trade can be tagged with. */
+  GYM_SETUPS_LIST:           'gymSetups:list',
+  GYM_SETUPS_ADD:            'gymSetups:add',
+  GYM_SETUPS_RENAME:         'gymSetups:rename',
+  GYM_SETUPS_RETIRE:         'gymSetups:retire',
+  GYM_SETUPS_REMOVE:         'gymSetups:remove',
 } as const;
 
 // ---------------------------------------------------------------------------
 // CommentaryEngine output — matches the SYSTEM_PROMPT JSON schema exactly
 // ---------------------------------------------------------------------------
+
+/** One row of Jim's setup list, as the panel sees it (GYM-SETUP-LIST). */
+export interface GymSetup {
+  id: number;
+  name: string;
+  description: string | null;
+  created_at: number;
+  /** null while Jim still trades it; a timestamp once retired. */
+  retired_at: number | null;
+}
 
 export type SetupVerdict =
   | 'valid_long'

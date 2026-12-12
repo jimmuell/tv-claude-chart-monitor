@@ -45,6 +45,13 @@ export const EXIT_COLUMNS: Array<[string, string]> = [
  * it against what `excursionRow()` returns — the two drifting apart would break a live
  * UPDATE rather than the suite.
  */
+/**
+ * The setup a trade was traded under (GYM-SETUP-LIST). Nullable and null on every existing
+ * row: nothing here tags anything, and an untagged trade must read as untagged rather than
+ * as the first setup in the list. Added by ALTER TABLE like the columns above it.
+ */
+const SETUP_COLUMN: Array<[string, string]> = [['setup_id', 'INTEGER']];
+
 export const EXCURSION_COLUMNS: Array<[string, string]> = [
   ['max_adverse_pts',              'REAL'],
   ['max_favorable_pts',            'REAL'],
@@ -134,6 +141,44 @@ const CREATE_GYM_TRADE_CONTEXT = `
   );
 `;
 
+/**
+ * Jim's own short list of setups a trade can be tagged with (GYM-SETUP-LIST).
+ *
+ * `name` is UNIQUE so the list cannot hold the same setup twice. **Nothing is ever deleted
+ * out from under a trade**: a setup Jim stops trading is *retired* — taken off the list he
+ * picks from while staying readable by id — because a trade tagged last month must still be
+ * able to say what it was tagged with.
+ *
+ * `created_at` and `retired_at` are epoch milliseconds, not calendar dates. The prompt asked
+ * for "null or date" and a timestamp is a date with the zone question left alone; prompt 73
+ * lost a day's snapshots to an inverted Chicago offset, and every other stamp in this file is
+ * already epoch ms.
+ */
+const CREATE_GYM_SETUPS = `
+  CREATE TABLE IF NOT EXISTS gym_setups (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL UNIQUE,
+    description TEXT,
+    created_at  INTEGER NOT NULL,
+    retired_at  INTEGER            -- NULL while Jim still trades it
+  );
+`;
+
+/** The setup the list starts with — Jim's own, in his own words. */
+const SEED_SETUP = {
+  name: 'Trend pullback (1-min)',
+  description: 'Pullback entry in a strong trend on the 1-minute chart',
+};
+
+/** One row of Jim's setup list. */
+export interface GymSetupRow {
+  id: number;
+  name: string;
+  description: string | null;
+  created_at: number;
+  retired_at: number | null;
+}
+
 /** The context columns, in the order the INSERT binds them. */
 const CONTEXT_COLUMNS = ['trade_key', 'entry_time_of_day', 'minutes_since_open',
   'ai_verdict', 'ai_direction', 'ai_confidence', 'ai_structure', 'ai_at', 'ai_age_minutes',
@@ -158,6 +203,8 @@ export interface GymTradeRow {
   ended_by_reset: number;
   fill_count: number;
   stored_at: number;
+  /** GYM-SETUP-LIST: which setup Jim was trading, or null while untagged. */
+  setup_id: number | null;
 }
 
 export class GymTradeStore {
@@ -170,20 +217,23 @@ export class GymTradeStore {
     this.db.exec(CREATE_GYM_TRADES);
     this.db.exec(CREATE_GYM_TRADE_CANDLES);
     this.db.exec(CREATE_GYM_TRADE_CONTEXT);
+    this.db.exec(CREATE_GYM_SETUPS);
     this.addLaterColumns();
+    this.seedSetups();
     this.clearEmptyCandleSnapshots();
   }
 
   /**
    * Adds every column introduced after the table already had rows — the GYM-EXIT-TYPE
-   * labels and the GYM-MAX-MOVE excursion figures. ALTER TABLE, never DROP: the trades
+   * labels, the GYM-MAX-MOVE excursion figures and the GYM-SETUP-LIST tag. ALTER TABLE,
+   * never DROP: the trades
    * already saved keep everything they had and simply gain nulls, which the labelling and
    * measuring passes then fill in.
    */
   private addLaterColumns(): void {
     const have = new Set((this.db.prepare('PRAGMA table_info(gym_trades)').all() as Array<{ name: string }>)
       .map(c => c.name));
-    for (const [name, type] of EXIT_COLUMNS.concat(EXCURSION_COLUMNS)) {
+    for (const [name, type] of EXIT_COLUMNS.concat(EXCURSION_COLUMNS, SETUP_COLUMN)) {
       if (!have.has(name)) this.db.exec(`ALTER TABLE gym_trades ADD COLUMN ${name} ${type}`);
     }
   }
@@ -381,6 +431,98 @@ export class GymTradeStore {
              SUM(CASE WHEN after_exit_favorable_pts > 0 THEN 1 ELSE 0 END) AS ranOn
       FROM gym_trades
     `).get() as { measured: number; unmeasured: number; partial: number; ranOn: number };
+  }
+
+  /**
+   * Puts Jim's one setup in the list the first time the database is opened, and never again.
+   *
+   * The guard is **"the table is empty"**, not "no row has this name". Seeding on the name
+   * would quietly re-insert the original the first time Jim renames it, because the rename
+   * frees the name up — which is a list that grows a duplicate every restart.
+   */
+  private seedSetups(): void {
+    const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM gym_setups').get() as { n: number };
+    if (n > 0) return;
+    this.db.prepare('INSERT INTO gym_setups (name, description, created_at) VALUES (?, ?, ?)')
+      .run(SEED_SETUP.name, SEED_SETUP.description, this.now());
+  }
+
+  /** The setups Jim can pick from right now — retired ones are left out. */
+  activeSetups(): GymSetupRow[] {
+    return this.db.prepare(
+      'SELECT * FROM gym_setups WHERE retired_at IS NULL ORDER BY created_at, id')
+      .all() as GymSetupRow[];
+  }
+
+  /** Every setup ever, retired included — what a report needs to name old trades' setups. */
+  allSetups(): GymSetupRow[] {
+    return this.db.prepare('SELECT * FROM gym_setups ORDER BY created_at, id').all() as GymSetupRow[];
+  }
+
+  /** One setup by id, retired or not, so an old trade can always say what it was tagged with. */
+  setupById(id: unknown): GymSetupRow | null {
+    const row = this.db.prepare('SELECT * FROM gym_setups WHERE id=?').get(id) as
+      GymSetupRow | undefined;
+    return row ?? null;
+  }
+
+  /** Adds a setup to the list; returns null if it has no name or the name is already taken. */
+  addSetup(name: unknown, description?: unknown): GymSetupRow | null {
+    const clean = typeof name === 'string' ? name.trim() : '';
+    if (clean === '') return null;
+    const text = typeof description === 'string' && description.trim() !== ''
+      ? description.trim() : null;
+    try {
+      const id = this.db.prepare(
+        'INSERT INTO gym_setups (name, description, created_at) VALUES (?, ?, ?)')
+        .run(clean, text, this.now()).lastInsertRowid;
+      return this.setupById(id);
+    } catch {
+      // The UNIQUE name rejected it: one name, one setup. Refusing is the answer, not a crash.
+      return null;
+    }
+  }
+
+  /** Renames a setup, and reworded its description if one is given; 0 if nothing changed. */
+  renameSetup(id: unknown, name: unknown, description?: unknown): number {
+    const clean = typeof name === 'string' ? name.trim() : '';
+    if (clean === '') return 0;
+    const keep = this.setupById(id);
+    if (!keep) return 0;
+    const text = description === undefined ? keep.description
+      : (typeof description === 'string' && description.trim() !== '' ? description.trim() : null);
+    try {
+      return this.db.prepare('UPDATE gym_setups SET name=?, description=? WHERE id=?')
+        .run(clean, text, id).changes;
+    } catch {
+      return 0;   // the new name is another setup's name
+    }
+  }
+
+  /** Takes a setup off Jim's list without touching the trades tagged with it. */
+  retireSetup(id: unknown): number {
+    return this.db.prepare('UPDATE gym_setups SET retired_at=? WHERE id=? AND retired_at IS NULL')
+      .run(this.now(), id).changes;
+  }
+
+  /** Puts a retired setup back on the list. */
+  reviveSetup(id: unknown): number {
+    return this.db.prepare('UPDATE gym_setups SET retired_at=NULL WHERE id=?').run(id).changes;
+  }
+
+  /**
+   * Deletes a setup outright, and **refuses if any trade is tagged with it** — deleting it
+   * would leave those trades pointing at nothing. Retiring is the answer in that case.
+   */
+  removeSetup(id: unknown): { removed: boolean; reason: string | null } {
+    const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM gym_trades WHERE setup_id=?')
+      .get(id) as { n: number };
+    if (n > 0) {
+      return { removed: false,
+        reason: `${n} trade${n === 1 ? ' is' : 's are'} tagged with this setup — retire it instead` };
+    }
+    const changes = this.db.prepare('DELETE FROM gym_setups WHERE id=?').run(id).changes;
+    return { removed: changes > 0, reason: changes > 0 ? null : 'no such setup' };
   }
 
   /** Closed trades with no context row yet, newest exit first. */

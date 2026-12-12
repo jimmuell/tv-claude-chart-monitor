@@ -1,5 +1,5 @@
 import type { OrderImportState, SessionDetail, SessionListItem, MergedPnlState,
-              Correction, MissingFillSuggestion } from '../shared/types';
+              Correction, MissingFillSuggestion, GymSetup } from '../shared/types';
 
 declare global {
   interface Window {
@@ -18,6 +18,12 @@ declare global {
       addCorrection(c: unknown): Promise<{ correction: Correction | null;
         outcome: { ok: boolean; reason: string | null } }>;
       removeCorrection(id: string): Promise<void>;
+      /** GYM-SETUP-LIST: Jim's setup list, and the four ways he can change it. */
+      listSetups(includeRetired?: boolean): Promise<GymSetup[]>;
+      addSetup(name: string, description?: string): Promise<GymSetup | null>;
+      renameSetup(id: number, name: string, description?: string): Promise<number>;
+      retireSetup(id: number, revive?: boolean): Promise<number>;
+      removeSetup(id: number): Promise<{ removed: boolean; reason: string | null }>;
       close(): Promise<void>;
     };
   }

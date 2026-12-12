@@ -756,3 +756,122 @@ test('excursionCounts separates measured from unmeasured', () => {
   assert.strictEqual(c.ranOn, 1, 'and price kept going his way after the exit');
   store.close();
 });
+
+// ── GYM-SETUP-LIST: the short list of setups a trade can be tagged with ────
+
+const SEED_NAME = 'Trend pullback (1-min)';
+
+test("the list starts with Jim's one setup, seeded once", () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const active = store.activeSetups();
+  assert.strictEqual(active.length, 1);
+  assert.strictEqual(active[0].name, SEED_NAME);
+  assert.match(active[0].description, /pullback entry in a strong trend/i);
+  assert.strictEqual(active[0].retired_at, null, 'a fresh setup is not retired');
+  assert.ok(active[0].created_at > 0);
+  store.close();
+});
+
+test('opening the database again does not seed a second copy', () => {
+  const dir = tmpDir();
+  const first = new GymTradeStore(dir);
+  first.close();
+  const second = new GymTradeStore(dir);
+  assert.strictEqual(second.activeSetups().length, 1, 'a restart must not duplicate the seed');
+  second.close();
+});
+
+test('renaming the seeded setup does not bring the original back on restart', () => {
+  // This is the guarantee an "INSERT OR IGNORE on the name" seed would miss: once Jim
+  // renames it, the old name is free again and the next restart would re-insert it.
+  const dir = tmpDir();
+  const first = new GymTradeStore(dir);
+  const id = first.activeSetups()[0].id;
+  first.renameSetup(id, 'Trend pullback v2', 'My own words for it');
+  first.close();
+
+  const second = new GymTradeStore(dir);
+  const active = second.activeSetups();
+  assert.strictEqual(active.length, 1, 'still one setup, not two');
+  assert.strictEqual(active[0].name, 'Trend pullback v2');
+  assert.strictEqual(active[0].description, 'My own words for it');
+  second.close();
+});
+
+test('a setup can be added and comes back in the active list', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const made = store.addSetup('Opening range break', 'Break of the 08:30-08:45 range');
+  assert.ok(made && made.id > 0);
+  assert.strictEqual(made.name, 'Opening range break');
+  const names = store.activeSetups().map(s => s.name);
+  assert.deepStrictEqual(names.sort(), [SEED_NAME, 'Opening range break'].sort());
+  store.close();
+});
+
+test('a setup with no name is refused, and so is a duplicate name', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  for (const bad of ['', '   ', null, undefined]) {
+    assert.strictEqual(store.addSetup(bad, 'x'), null, JSON.stringify(bad));
+  }
+  assert.strictEqual(store.addSetup(SEED_NAME, 'again'), null, 'one name, one setup');
+  assert.strictEqual(store.activeSetups().length, 1);
+  store.close();
+});
+
+test('retiring takes a setup off the list but leaves it readable by id', () => {
+  // Old trades must keep saying what they were tagged with, however Jim's list changes.
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const id = store.activeSetups()[0].id;
+  assert.strictEqual(store.retireSetup(id), 1);
+  assert.strictEqual(store.activeSetups().length, 0, 'off the list Jim picks from');
+
+  const still = store.setupById(id);
+  assert.ok(still, 'a retired setup is still resolvable');
+  assert.strictEqual(still.name, SEED_NAME);
+  assert.ok(still.retired_at > 0, 'and it says when it was retired');
+  store.close();
+});
+
+test('a setup a trade is tagged with cannot be deleted, and says why', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  store.save({ trades: [trade({ orderIds: ['s1', 's2'] })] }, 'acct');
+  const id = store.activeSetups()[0].id;
+  // GYM-TAG-BUTTON does the tagging; here the column is set directly to build the case.
+  store.database.prepare('UPDATE gym_trades SET setup_id=? WHERE trade_key=?')
+    .run(id, store.all()[0].trade_key);
+
+  const refused = store.removeSetup(id);
+  assert.strictEqual(refused.removed, false);
+  assert.match(refused.reason, /1 trade/i, 'the reason names how many trades use it');
+  assert.ok(store.setupById(id), 'and the setup is still there');
+
+  const spare = store.addSetup('Unused idea', 'tried it once, never tagged it');
+  assert.deepStrictEqual(store.removeSetup(spare.id), { removed: true, reason: null });
+  assert.strictEqual(store.setupById(spare.id), null);
+  store.close();
+});
+
+test('an older gym_trades gains a null setup_id and keeps every row', () => {
+  const dir = tmpDir();
+  const first = new GymTradeStore(dir);
+  first.save({ trades: [
+    trade({ orderIds: ['a', 'b'] }),
+    trade({ orderIds: ['c', 'd'], closeTime: '2026-12-09 09:00:00', net: 42 }),
+  ] }, 'acct');
+  // Put the database back into the shape Jim's live one is in: no setup_id at all.
+  first.database.exec('ALTER TABLE gym_trades DROP COLUMN setup_id');
+  first.close();
+
+  const second = new GymTradeStore(dir);
+  const rows = second.all();
+  assert.strictEqual(rows.length, 2, 'the trades already saved survive the ALTER');
+  assert.strictEqual(rows[0].setup_id, null, 'and are untagged, not wrongly tagged');
+  assert.strictEqual(rows.find(r => r.net_pnl === 42) !== undefined, true,
+    'with everything they already held');
+  second.close();
+});

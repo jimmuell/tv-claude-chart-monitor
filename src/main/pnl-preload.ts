@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC } from '../shared/types';
 import type { OrderImportState, SessionDetail, SessionListItem, MergedPnlState,
-              Correction, MissingFillSuggestion } from '../shared/types';
+              Correction, MissingFillSuggestion, GymSetup } from '../shared/types';
 
 // The Order History & P&L window's only link to the app. It reads; it never writes,
 // never touches TradingView, and never places an order.
@@ -43,6 +43,21 @@ contextBridge.exposeInMainWorld('pnlApi', {
   // TVCM-66: Add answers with what actually happened, not just the stored row.
   addCorrection: (c: unknown): Promise<{ correction: Correction | null;
     outcome: { ok: boolean; reason: string | null } }> => ipcRenderer.invoke(IPC.CORRECTION_ADD, c),
+  /** GYM-SETUP-LIST: Jim's setup list. Retired setups are left out unless asked for. */
+  listSetups: (includeRetired?: boolean): Promise<GymSetup[]> =>
+    ipcRenderer.invoke(IPC.GYM_SETUPS_LIST, includeRetired),
+  /** Adds a setup; null if it has no name or the name is already on the list. */
+  addSetup: (name: string, description?: string): Promise<GymSetup | null> =>
+    ipcRenderer.invoke(IPC.GYM_SETUPS_ADD, name, description),
+  /** Renames a setup, and rewords its description if one is given. */
+  renameSetup: (id: number, name: string, description?: string): Promise<number> =>
+    ipcRenderer.invoke(IPC.GYM_SETUPS_RENAME, id, name, description),
+  /** Takes a setup off the list, or puts it back. Trades tagged with it are untouched. */
+  retireSetup: (id: number, revive?: boolean): Promise<number> =>
+    ipcRenderer.invoke(IPC.GYM_SETUPS_RETIRE, id, revive),
+  /** Deletes a setup outright — refused, with a reason, if any trade is tagged with it. */
+  removeSetup: (id: number): Promise<{ removed: boolean; reason: string | null }> =>
+    ipcRenderer.invoke(IPC.GYM_SETUPS_REMOVE, id),
   /** Removes one, which restores the numbers exactly as they were. */
   removeCorrection: (id: string): Promise<void> => ipcRenderer.invoke(IPC.CORRECTION_REMOVE, id),
   /** Fires whenever a new export is imported, so the window refreshes itself. */

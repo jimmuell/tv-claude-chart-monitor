@@ -1978,6 +1978,19 @@ app.on('ready', () => {
     publishPnl();
     return { correction: made, outcome: correctionsLib.correctionOutcome(state, made) };
   });
+  // GYM-SETUP-LIST: Jim's own setup list, for the panel to show and edit. Read-only on
+  // the trading side — nothing here tags a trade or touches an order.
+  ipcMain.handle(IPC.GYM_SETUPS_LIST, (_e, includeRetired?: boolean) =>
+    (includeRetired ? gymTrades?.allSetups() : gymTrades?.activeSetups()) ?? []);
+  ipcMain.handle(IPC.GYM_SETUPS_ADD, (_e, name: unknown, description?: unknown) =>
+    gymTrades?.addSetup(name, description) ?? null);
+  ipcMain.handle(IPC.GYM_SETUPS_RENAME, (_e, id: number, name: unknown, description?: unknown) =>
+    gymTrades?.renameSetup(id, name, description) ?? 0);
+  ipcMain.handle(IPC.GYM_SETUPS_RETIRE, (_e, id: number, revive?: boolean) =>
+    (revive ? gymTrades?.reviveSetup(id) : gymTrades?.retireSetup(id)) ?? 0);
+  ipcMain.handle(IPC.GYM_SETUPS_REMOVE, (_e, id: number) =>
+    gymTrades?.removeSetup(id) ?? { removed: false, reason: 'the setup list is not open' });
+
   ipcMain.handle(IPC.CORRECTION_REMOVE, (_e, id: string) => {
     correctionsStore?.remove(paperMode() ? 'paper' : 'live', id);
     orderImport?.reapplyCorrections();
