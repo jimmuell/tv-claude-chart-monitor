@@ -875,3 +875,143 @@ test('an older gym_trades gains a null setup_id and keeps every row', () => {
     'with everything they already held');
   second.close();
 });
+
+// ── GYM-TAG-BUTTON: one click tags the trade with a setup ──────────────
+
+/** Saves one closed trade and returns its key. */
+function saveOne(store, over) {
+  const before = new Set(store.all().map(r => r.trade_key));
+  store.save({ trades: [trade(over)] }, 'acct');
+  return store.all().map(r => r.trade_key).find(k => !before.has(k));
+}
+
+test('a tag clicked while the position is open lands on the trade that closes', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const setup = store.activeSetups()[0].id;
+  assert.deepStrictEqual(store.setPendingTag(setup).ok, true);
+
+  // The round trip is saved when it closes — that is the only moment a row exists.
+  const key = saveOne(store, { orderIds: ['t1', 't2'] });
+  const applied = store.applyPendingTag();
+  assert.strictEqual(applied.trade_key, key);
+  assert.strictEqual(store.all().find(r => r.trade_key === key).setup_id, setup);
+  assert.strictEqual(store.pendingTag(), null, 'and the pending tag is spent');
+  store.close();
+});
+
+test('no tag clicked leaves the trade untagged — null, never a guess', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['u1', 'u2'] });
+  assert.strictEqual(store.applyPendingTag(), null, 'nothing to apply');
+  assert.strictEqual(store.all().find(r => r.trade_key === key).setup_id, null);
+  store.close();
+});
+
+test('a pending tag only reaches trades saved after it was clicked', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const setup = store.activeSetups()[0].id;
+  const older = saveOne(store, { orderIds: ['o1', 'o2'], closeTime: '2026-12-09 07:10:00' });
+  store.setPendingTag(setup);
+  const newer = saveOne(store, { orderIds: ['n1', 'n2'], closeTime: '2026-12-09 09:30:00' });
+
+  store.applyPendingTag();
+  const rows = store.all();
+  assert.strictEqual(rows.find(r => r.trade_key === newer).setup_id, setup);
+  assert.strictEqual(rows.find(r => r.trade_key === older).setup_id, null,
+    'a trade that had already closed is not what he was tagging');
+  store.close();
+});
+
+test('a pending tag survives a restart, because the position does', () => {
+  const dir = tmpDir();
+  const first = new GymTradeStore(dir);
+  const setup = first.activeSetups()[0].id;
+  first.setPendingTag(setup);
+  first.close();
+
+  const second = new GymTradeStore(dir);
+  const pending = second.pendingTag();
+  assert.ok(pending, 'TVCM restarting must not lose what Jim already told it');
+  assert.strictEqual(pending.setup_id, setup);
+  const key = saveOne(second, { orderIds: ['r1', 'r2'] });
+  second.applyPendingTag();
+  assert.strictEqual(second.all().find(r => r.trade_key === key).setup_id, setup);
+  second.close();
+});
+
+test('a retired setup cannot be chosen for a new tag', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const setup = store.activeSetups()[0].id;
+  store.retireSetup(setup);
+  const refused = store.setPendingTag(setup);
+  assert.strictEqual(refused.ok, false);
+  assert.match(refused.reason, /retired/i);
+  assert.strictEqual(store.pendingTag(), null);
+
+  const key = saveOne(store, { orderIds: ['q1', 'q2'] });
+  assert.strictEqual(store.tagTrade(key, setup).tagged, false, 'nor for a closed trade');
+  store.close();
+});
+
+test('an unknown setup is refused rather than stored as a number', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  // null is NOT in this list: it is the documented "clear the choice", tested above.
+  for (const bad of [999, 0, 'x', undefined, 1.5, '1']) {
+    assert.strictEqual(store.setPendingTag(bad).ok, false, JSON.stringify(bad));
+  }
+  assert.strictEqual(store.pendingTag(), null, 'and nothing was written');
+  store.close();
+});
+
+test('the last closed trade can be tagged, and re-tagged, if Jim forgot', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const first = store.activeSetups()[0].id;
+  const second = store.addSetup('Opening range break', 'Break of the 08:30-08:45 range').id;
+  saveOne(store, { orderIds: ['l1', 'l2'], closeTime: '2026-12-09 07:46:02' });
+  const key = saveOne(store, { orderIds: ['l3', 'l4'], closeTime: '2026-12-09 09:30:00' });
+
+  const last = store.lastClosedTrade();
+  assert.strictEqual(last.trade_key, key, 'the most recent close, not the first');
+  assert.strictEqual(last.setup_id, null);
+  assert.strictEqual(last.setup_name, null);
+
+  assert.strictEqual(store.tagTrade(key, first).tagged, true);
+  assert.strictEqual(store.lastClosedTrade().setup_name, 'Trend pullback (1-min)');
+  // Jim correcting his own tag is the one thing allowed to change it.
+  assert.strictEqual(store.tagTrade(key, second).tagged, true);
+  assert.strictEqual(store.lastClosedTrade().setup_id, second);
+  assert.strictEqual(store.tagTrade(key, null).tagged, true, 'and he can take it off again');
+  assert.strictEqual(store.lastClosedTrade().setup_id, null);
+  store.close();
+});
+
+test('applying a pending tag never overwrites a tag Jim already set', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const first = store.activeSetups()[0].id;
+  const second = store.addSetup('Opening range break', 'x').id;
+  store.setPendingTag(first);
+  const key = saveOne(store, { orderIds: ['p1', 'p2'] });
+  store.tagTrade(key, second);          // he tagged it by hand before the pass ran
+  store.applyPendingTag();
+  assert.strictEqual(store.all().find(r => r.trade_key === key).setup_id, second,
+    'his own choice wins over the pending one');
+  store.close();
+});
+
+test('a tagged setup is the one removeSetup refuses to delete', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const setup = store.activeSetups()[0].id;
+  const key = saveOne(store, { orderIds: ['d1', 'd2'] });
+  store.tagTrade(key, setup);
+  assert.strictEqual(store.removeSetup(setup).removed, false,
+    'tagging is what makes a setup undeletable, end to end');
+  store.close();
+});

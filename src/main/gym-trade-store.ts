@@ -170,6 +170,30 @@ const SEED_SETUP = {
   description: 'Pullback entry in a strong trend on the 1-minute chart',
 };
 
+/**
+ * The setup Jim picked while a position was still open (GYM-TAG-BUTTON).
+ *
+ * A trade row only exists in `gym_trades` once the round trip **closes**, so a click made at
+ * entry has nothing to write to yet. It is held here instead — in `gym.db`, not in memory,
+ * so restarting TVCM mid-position does not lose what Jim already said — and applied to the
+ * round trip when it is saved.
+ *
+ * One row, ever: `CHECK (id = 1)`. There is one open position at a time, so a second pending
+ * tag would be a second answer to one question.
+ *
+ * `after_trade_id` is the highest `gym_trades.id` at the moment of the click. The tag is then
+ * only ever applied to a trade saved *after* that, which is plain integer comparison — no
+ * parsing of Chicago wall-clock stamps, the trap that cost prompt 73 a day's snapshots.
+ */
+const CREATE_GYM_PENDING_TAG = `
+  CREATE TABLE IF NOT EXISTS gym_pending_tag (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    setup_id       INTEGER NOT NULL,
+    set_at         INTEGER NOT NULL,
+    after_trade_id INTEGER NOT NULL
+  );
+`;
+
 /** One row of Jim's setup list. */
 export interface GymSetupRow {
   id: number;
@@ -218,6 +242,7 @@ export class GymTradeStore {
     this.db.exec(CREATE_GYM_TRADE_CANDLES);
     this.db.exec(CREATE_GYM_TRADE_CONTEXT);
     this.db.exec(CREATE_GYM_SETUPS);
+    this.db.exec(CREATE_GYM_PENDING_TAG);
     this.addLaterColumns();
     this.seedSetups();
     this.clearEmptyCandleSnapshots();
@@ -523,6 +548,89 @@ export class GymTradeStore {
     }
     const changes = this.db.prepare('DELETE FROM gym_setups WHERE id=?').run(id).changes;
     return { removed: changes > 0, reason: changes > 0 ? null : 'no such setup' };
+  }
+
+  /** A setup that exists and has not been retired, or null with the reason it is unusable. */
+  private usableSetup(id: unknown): { setup: GymSetupRow | null; reason: string | null } {
+    const setup = typeof id === 'number' && Number.isInteger(id) ? this.setupById(id) : null;
+    if (!setup) return { setup: null, reason: 'that setup is not on the list' };
+    if (setup.retired_at !== null) {
+      return { setup: null, reason: `"${setup.name}" is retired — put it back to tag with it` };
+    }
+    return { setup, reason: null };
+  }
+
+  /**
+   * Records the setup Jim is trading right now, to be applied when the position closes.
+   * Passing null clears it, which is how one button both sets and unsets a choice.
+   */
+  setPendingTag(setupId: unknown): { ok: boolean; reason: string | null } {
+    if (setupId === null) {
+      this.db.prepare('DELETE FROM gym_pending_tag').run();
+      return { ok: true, reason: null };
+    }
+    const { setup, reason } = this.usableSetup(setupId);
+    if (!setup) return { ok: false, reason };
+    const { maxId } = this.db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM gym_trades')
+      .get() as { maxId: number };
+    this.db.prepare(
+      'INSERT OR REPLACE INTO gym_pending_tag (id, setup_id, set_at, after_trade_id) ' +
+      'VALUES (1, ?, ?, ?)').run(setup.id, this.now(), maxId);
+    return { ok: true, reason: null };
+  }
+
+  /** The setup waiting to be applied to the open position, or null if Jim has not chosen. */
+  pendingTag(): { setup_id: number; set_at: number; after_trade_id: number } | null {
+    const row = this.db.prepare('SELECT * FROM gym_pending_tag WHERE id = 1').get() as
+      { setup_id: number; set_at: number; after_trade_id: number } | undefined;
+    return row ?? null;
+  }
+
+  /**
+   * Puts the pending tag on the round trip that closed since Jim chose it, then spends it.
+   *
+   * Among the trades saved after the click it takes the one that closed **latest**, so a
+   * backfill of older trades arriving in the same batch cannot steal the tag. An already
+   * tagged trade is skipped: Jim's own choice outranks the pending one.
+   */
+  applyPendingTag(): { trade_key: string; setup_id: number } | null {
+    const pending = this.pendingTag();
+    if (!pending) return null;
+    const row = this.db.prepare(`
+      SELECT trade_key FROM gym_trades
+      WHERE id > ? AND setup_id IS NULL AND exit_time IS NOT NULL
+      ORDER BY exit_time DESC, id DESC LIMIT 1
+    `).get(pending.after_trade_id) as { trade_key: string } | undefined;
+    if (!row) return null;
+    this.db.prepare('UPDATE gym_trades SET setup_id = ? WHERE trade_key = ?')
+      .run(pending.setup_id, row.trade_key);
+    this.db.prepare('DELETE FROM gym_pending_tag').run();
+    return { trade_key: row.trade_key, setup_id: pending.setup_id };
+  }
+
+  /**
+   * Tags one closed trade, which is how Jim fixes a tag he forgot or got wrong. Null takes
+   * the tag off. This is the only thing allowed to change a tag that is already set.
+   */
+  tagTrade(tradeKey: string, setupId: unknown): { tagged: boolean; reason: string | null } {
+    if (setupId !== null) {
+      const { setup, reason } = this.usableSetup(setupId);
+      if (!setup) return { tagged: false, reason };
+    }
+    const changes = this.db.prepare('UPDATE gym_trades SET setup_id = ? WHERE trade_key = ?')
+      .run(setupId === null ? null : setupId, tradeKey).changes;
+    return { tagged: changes > 0, reason: changes > 0 ? null : 'no such trade' };
+  }
+
+  /** The most recently closed trade, with the name of its setup if it has one. */
+  lastClosedTrade(): (GymTradeRow & { setup_name: string | null }) | null {
+    const row = this.db.prepare(`
+      SELECT t.*, s.name AS setup_name
+      FROM gym_trades t LEFT JOIN gym_setups s ON s.id = t.setup_id
+      WHERE t.exit_time IS NOT NULL
+      ORDER BY t.exit_time DESC, t.id DESC LIMIT 1
+    `).get() as (GymTradeRow & { setup_name: string | null }) | undefined;
+    return row ?? null;
   }
 
   /** Closed trades with no context row yet, newest exit first. */

@@ -21,6 +21,7 @@ import { loadSettings, saveSettings, getSettings } from './settings';
 import { createManualAnalysis } from './manual-analysis';
 import { TradeStore } from './trade-store';
 import { GymTradeStore } from './gym-trade-store';
+import { createSetupApi } from './gym-setup-api';
 import { analysisErrorPayload } from './status-payload';
 import { runStartupStep, startupFailureText, type StartupFailure } from './startup-guard';
 import { RecommendationStore } from './recommendation-store';
@@ -143,6 +144,12 @@ let ledgerStore:      DailyLedgerStore | null = null;
 let paperJournal:     PaperJournalStore | null = null;
 // GYM-TRADE-STORE: the permanent record every later TradingGYM feature reads from.
 let gymTrades:        GymTradeStore     | null = null;
+// GYM-TAG-BUTTON: the one surface the panel uses for setups and tags. Every IPC handler
+// below forwards to this, which is what makes the handlers testable (gym-setup-api.ts).
+const setupApi = createSetupApi({
+  store:   () => gymTrades,
+  openQty: () => liveFeed?.getState().brokerQty ?? null,
+});
 // GYM-EXIT-TYPE: the pure half — turning a closing order into "stop / target / by hand".
 const gymTradesLib = sharedModule('gym-trades.js') as {
   orderFieldsFromJournal: (journal: unknown) => Record<string, unknown>;
@@ -1261,6 +1268,12 @@ function recordClosedPaperTrades(): void {
     if (added > 0) console.log(`[gym-trades] recorded ${added} closed paper trade(s)`);
     const labelled = gymTrades.relabel(priced, journal?.account ?? null, indexes);
     if (labelled > 0) console.log(`[gym-trades] labelled ${labelled} trade(s) by how they ended`);
+    // GYM-TAG-BUTTON: the round trip Jim tagged at entry only became a row just now, so
+    // this is the first moment the tag has anywhere to go.
+    if (added > 0) {
+      const tagged = gymTrades.applyPendingTag();
+      if (tagged) console.log(`[gym-tag] tagged ${tagged.trade_key} with setup ${tagged.setup_id}`);
+    }
   } catch (err) {
     // A coaching record that cannot be written must never stop the app trading.
     console.error('[gym-trades] could not record closed paper trades —', (err as Error).message);
@@ -1978,18 +1991,23 @@ app.on('ready', () => {
     publishPnl();
     return { correction: made, outcome: correctionsLib.correctionOutcome(state, made) };
   });
-  // GYM-SETUP-LIST: Jim's own setup list, for the panel to show and edit. Read-only on
-  // the trading side — nothing here tags a trade or touches an order.
+  // GYM-SETUP-LIST / GYM-TAG-BUTTON: Jim's setup list and the one-click tag. Every one of
+  // these is a forward to gym-setup-api.ts, which is where the behaviour is and where the
+  // tests are. Nothing here tags a trade on its own or touches an order.
   ipcMain.handle(IPC.GYM_SETUPS_LIST, (_e, includeRetired?: boolean) =>
-    (includeRetired ? gymTrades?.allSetups() : gymTrades?.activeSetups()) ?? []);
+    setupApi.listSetups(includeRetired));
   ipcMain.handle(IPC.GYM_SETUPS_ADD, (_e, name: unknown, description?: unknown) =>
-    gymTrades?.addSetup(name, description) ?? null);
+    setupApi.addSetup(name, description));
   ipcMain.handle(IPC.GYM_SETUPS_RENAME, (_e, id: number, name: unknown, description?: unknown) =>
-    gymTrades?.renameSetup(id, name, description) ?? 0);
+    setupApi.renameSetup(id, name, description));
   ipcMain.handle(IPC.GYM_SETUPS_RETIRE, (_e, id: number, revive?: boolean) =>
-    (revive ? gymTrades?.reviveSetup(id) : gymTrades?.retireSetup(id)) ?? 0);
-  ipcMain.handle(IPC.GYM_SETUPS_REMOVE, (_e, id: number) =>
-    gymTrades?.removeSetup(id) ?? { removed: false, reason: 'the setup list is not open' });
+    setupApi.retireSetup(id, revive));
+  ipcMain.handle(IPC.GYM_SETUPS_REMOVE, (_e, id: number) => setupApi.removeSetup(id));
+  ipcMain.handle(IPC.GYM_TAG_STATUS, () => setupApi.status());
+  ipcMain.handle(IPC.GYM_TAG_PENDING, (_e, setupId: number | null) =>
+    setupApi.setPendingTag(setupId));
+  ipcMain.handle(IPC.GYM_TAG_TRADE, (_e, tradeKey: string, setupId: number | null) =>
+    setupApi.tagTrade(tradeKey, setupId));
 
   ipcMain.handle(IPC.CORRECTION_REMOVE, (_e, id: string) => {
     correctionsStore?.remove(paperMode() ? 'paper' : 'live', id);

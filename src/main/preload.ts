@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
-  SessionPatternScan, SessionMarksRequest, SessionMarksResult, AiMode, ChartChange } from '../shared/types';
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult, AiMode, ChartChange,
+  GymSetup, SetupTagStatus } from '../shared/types';
 
 contextBridge.exposeInMainWorld('api', {
   requestAnalysis: () => ipcRenderer.invoke(IPC.ANALYZE_RUN),
@@ -99,6 +100,20 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke(IPC.TRADE_WINDOW_STATUS),
   deleteCooldown: (): Promise<{ deleted: boolean }> =>
     ipcRenderer.invoke(IPC.COOLDOWN_DELETE),
+  // GYM-TAG-BUTTON: Jim's setup list and the one-click tag. Reads and writes the coaching
+  // record only — none of it goes anywhere near an order.
+  getSetupTagStatus: (): Promise<SetupTagStatus> =>
+    ipcRenderer.invoke(IPC.GYM_TAG_STATUS),
+  /** Names the setup for the position that is open now; null takes the choice off again. */
+  setPendingSetupTag: (setupId: number | null): Promise<{ ok: boolean; reason: string | null }> =>
+    ipcRenderer.invoke(IPC.GYM_TAG_PENDING, setupId),
+  /** Tags, re-tags or untags one closed trade — for when Jim forgot at entry. */
+  tagClosedTrade: (tradeKey: string, setupId: number | null):
+    Promise<{ tagged: boolean; reason: string | null }> =>
+    ipcRenderer.invoke(IPC.GYM_TAG_TRADE, tradeKey, setupId),
+  /** The setup list itself, for a settings view later. */
+  listSetups: (includeRetired?: boolean): Promise<GymSetup[]> =>
+    ipcRenderer.invoke(IPC.GYM_SETUPS_LIST, includeRetired),
   // Renderer console errors/warnings land in the same always-on log file.
   logRenderer: (level: string, message: string): void =>
     ipcRenderer.send(IPC.LOG_RENDERER, level, message),

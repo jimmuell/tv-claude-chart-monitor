@@ -1615,3 +1615,40 @@ body {
   display: flex; align-items: center; gap: 4px;
   margin-top: 8px; font-size: 10px; color: var(--text-secondary); cursor: pointer;
 }
+
+/* GYM-TAG-BUTTON — which setup is being traded. One obvious click, read from a treadmill. */
+.setup-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 10px;
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid var(--text-secondary);
+  background: var(--surface);
+}
+.setup-strip-open { border-left-color: var(--accent); }
+.setup-label { font-weight: 600; letter-spacing: 0.2px; color: var(--text-secondary); }
+.setup-strip-open .setup-label { color: var(--accent); }
+.setup-btn {
+  padding: 3px 8px;
+  font-size: 10px;
+  font-family: inherit;
+  color: var(--text-primary);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.setup-btn:hover:not(:disabled) { border-color: var(--accent); }
+.setup-btn:disabled { opacity: 0.5; cursor: default; }
+.setup-btn-on {
+  color: #0b0e14;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.setup-state { margin-left: auto; color: var(--text-secondary); }
+.setup-strip-open .setup-state { color: var(--text-primary); }
+.setup-note { color: var(--bearish); }

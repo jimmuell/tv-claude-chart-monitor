@@ -8,6 +8,7 @@ import { PatternDetail, PatternLibraryView, PatternWhere, SessionPatternsPanel }
 import { nextMarkState } from '../shared/chart-mark.mjs';
 import { formatPrice as safePrice, formatRR as safeRR, formatLevelPrice } from '../shared/card-format.mjs';
 import SettingsPanel from './SettingsPanel';
+import SetupStrip from './SetupStrip';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
 
@@ -1509,6 +1510,9 @@ const App: React.FC = () => {
       {view === 'analysis' && (
         <ModeStrip mode={aiMode} onToggleOffHours={handleToggleOffHours} busy={offHoursBusy} />
       )}
+
+      {/* GYM-TAG-BUTTON: which setup is being traded, in one click. */}
+      {view === 'analysis' && <SetupStrip />}
 
       {renderBody()}
 

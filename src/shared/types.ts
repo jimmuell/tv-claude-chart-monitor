@@ -72,6 +72,10 @@ export const IPC = {
   GYM_SETUPS_RENAME:         'gymSetups:rename',
   GYM_SETUPS_RETIRE:         'gymSetups:retire',
   GYM_SETUPS_REMOVE:         'gymSetups:remove',
+  /** GYM-TAG-BUTTON: one click names the setup being traded. */
+  GYM_TAG_STATUS:            'gymTag:status',
+  GYM_TAG_PENDING:           'gymTag:pending',
+  GYM_TAG_TRADE:             'gymTag:trade',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -86,6 +90,16 @@ export interface GymSetup {
   created_at: number;
   /** null while Jim still trades it; a timestamp once retired. */
   retired_at: number | null;
+}
+
+/** What the panel's Setup control draws itself from (GYM-TAG-BUTTON). */
+export interface SetupTagStatus {
+  positionOpen: boolean;
+  setups: GymSetup[];
+  pendingSetupId: number | null;
+  pendingSetupName: string | null;
+  lastClosed: { trade_key: string; exit_time: string | null; side: string | null;
+    net_pnl: number | null; setup_id: number | null; setup_name: string | null } | null;
 }
 
 export type SetupVerdict =

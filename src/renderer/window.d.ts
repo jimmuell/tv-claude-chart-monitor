@@ -1,5 +1,6 @@
 import type { AnalysisResult, AnalysisStatus, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
-  SessionPatternScan, SessionMarksRequest, SessionMarksResult, ChartChange } from '../shared/types';
+  SessionPatternScan, SessionMarksRequest, SessionMarksResult, ChartChange,
+  GymSetup, SetupTagStatus } from '../shared/types';
 
 declare global {
   interface Window {
@@ -41,6 +42,12 @@ declare global {
       getCooldownStatus(): Promise<{ active: boolean; remainingMs: number }>;
       getTradeWindowStatus(): Promise<{ inWindow: boolean; remainingSecs: number; opensInSecs: number }>;
       deleteCooldown(): Promise<{ deleted: boolean }>;
+      /** GYM-TAG-BUTTON: the Setup control's one read and its two writes. */
+      getSetupTagStatus(): Promise<SetupTagStatus>;
+      setPendingSetupTag(setupId: number | null): Promise<{ ok: boolean; reason: string | null }>;
+      tagClosedTrade(tradeKey: string, setupId: number | null):
+        Promise<{ tagged: boolean; reason: string | null }>;
+      listSetups(includeRetired?: boolean): Promise<GymSetup[]>;
       logRenderer(level: string, message: string): void;
     };
   }
