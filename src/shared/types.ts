@@ -83,6 +83,8 @@ export const IPC = {
   GYM_TODAY:                 'gymPnl:today',
   /** GYM-REPORT-XLSX: write the period report as a spreadsheet Jim can keep. */
   GYM_EXPORT_XLSX:           'gymPnl:exportXlsx',
+  /** GYM-REPORT-PDF: the same period, printed for paper. */
+  GYM_EXPORT_PDF:            'gymPnl:exportPdf',
 } as const;
 
 // ---------------------------------------------------------------------------

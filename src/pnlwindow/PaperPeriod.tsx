@@ -91,6 +91,18 @@ export const PaperPeriod: React.FC = () => {
     if (r.ok) { setEntry(''); const x = rangeFor(key, today ?? '', custom); await load(x.from, x.to); }
   };
 
+  /** GYM-REPORT-PDF: prints this exact period for paper, and says how long it took. */
+  const exportPdf = async () => {
+    if (!data?.ok || exporting) return;
+    setExporting(true);
+    setExported(null);
+    const r = await window.pnlApi.exportPeriodPdf(String(data.from), String(data.to));
+    setExported(r.ok
+      ? `Printed ${r.pages} page${r.pages === 1 ? '' : 's'} in ${(r.tookMs / 1000).toFixed(1)}s to ${r.filePath}`
+      : `Not printed — ${r.error}`);
+    setExporting(false);
+  };
+
   /** GYM-REPORT-XLSX: writes this exact period to ~/Documents/TradingGYM Reports. */
   const exportXlsx = async () => {
     if (!data?.ok || exporting) return;
@@ -130,6 +142,10 @@ export const PaperPeriod: React.FC = () => {
         <button className="period-export" onClick={() => void exportXlsx()} disabled={exporting}
                 title="Save this period as a spreadsheet in Documents/TradingGYM Reports">
           {exporting ? 'Saving…' : 'Export spreadsheet'}
+        </button>
+        <button className="period-export" onClick={() => void exportPdf()} disabled={exporting}
+                title="Print this period as a PDF in Documents/TradingGYM Reports">
+          {exporting ? 'Working…' : 'Print PDF'}
         </button>
       </nav>
 

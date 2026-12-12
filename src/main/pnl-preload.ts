@@ -48,6 +48,10 @@ contextBridge.exposeInMainWorld('pnlApi', {
   exportPeriodXlsx: (from: string, to: string): Promise<{ ok: boolean; filePath: string | null;
     folder: string; sheets: string[]; tradeRows: number; error: string | null }> =>
     ipcRenderer.invoke(IPC.GYM_EXPORT_XLSX, from, to),
+  /** GYM-REPORT-PDF: prints the period for paper and says where it went. */
+  exportPeriodPdf: (from: string, to: string): Promise<{ ok: boolean; filePath: string | null;
+    folder: string; pages: number; tradeRows: number; tookMs: number; error: string | null }> =>
+    ipcRenderer.invoke(IPC.GYM_EXPORT_PDF, from, to),
   /** Which trading day it is — the 17:00 rule lives in main, never in the window. */
   getTradingDay: (): Promise<string | null> => ipcRenderer.invoke(IPC.GYM_TODAY),
   /** GYM-PNL-VIEW: every figure for a range of trading days, in one read. */
