@@ -67,6 +67,11 @@ function measured(value) {
   return Number.isFinite(n) ? n : null;
 }
 
+/** "1 bar", "2 bars" — a count of one is never plural. */
+function plural(n, word) {
+  return `${n} ${word}${Number(n) === 1 ? '' : 's'}`;
+}
+
 /** Two decimals, because a dollar cost is read to the cent. */
 function round2(n) { return Math.round(n * 100) / 100; }
 
@@ -109,7 +114,7 @@ function earlyExit(trade, th) {
   if (after === null || after < th.earlyExitPts) return null;
   const contracts = measured(trade.contracts) ?? 0;
   return flag(trade, EARLY_EXIT,
-    `closed by hand, then price ran ${after} more points his way within the saved window`,
+    `you closed by hand, then price ran ${after} more points your way within the saved window`,
     after, after * th.pointValue * contracts);
 }
 
@@ -125,7 +130,7 @@ function cutThenReversed(trade) {
   if (net === null || net >= 0 || against === null || after === null) return null;
   if (after < against) return null;
   return flag(trade, CUT_THEN_REVERSED,
-    `cut for a loss, then ran ${after} points back — further than the ${against} it had gone against him`,
+    `you cut for a loss, then it ran ${after} points back — further than the ${against} it had gone against you`,
     after, -net);
 }
 
@@ -147,7 +152,7 @@ function revenge(trade, previous, th) {
     if (minutes > th.revengeMinutes) continue;
     const mine = measured(trade.net_pnl) ?? 0;
     return flag(trade, REVENGE,
-      `entered ${round2(minutes)} minutes after a losing trade closed`,
+      `you entered ${plural(round2(minutes), 'minute')} after a losing trade closed`,
       minutes, mine < 0 ? -mine : 0);
   }
   return null;
@@ -171,7 +176,7 @@ function oversize(trade, previous, th) {
   const net = measured(trade.net_pnl) ?? 0;
   const extra = net < 0 ? -net * (1 - median / contracts) : 0;
   return flag(trade, OVERSIZE,
-    `${contracts} contracts against a recent median of ${median}`, contracts, extra);
+    `${plural(contracts, 'contract')} against a recent median of ${median}`, contracts, extra);
 }
 
 /**
@@ -205,5 +210,5 @@ function flagsFor(trades, options) {
 module.exports = {
   RULE_VERSION, FLAGS, DEFAULT_THRESHOLDS, MOVED_STOP_STATUS,
   EARLY_EXIT, CUT_THEN_REVERSED, REVENGE, OVERSIZE,
-  flagsFor, medianOf, round2,
+  flagsFor, medianOf, round2, plural,
 };

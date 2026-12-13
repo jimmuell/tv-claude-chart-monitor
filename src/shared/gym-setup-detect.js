@@ -25,7 +25,9 @@ const { detectTrend } = require('./context.js');
 const { classifyLatest } = require('./patterns.js');
 
 /** Bumped when a rule changes, so stored labels can be told apart from recomputed ones. */
-const RULE_VERSION = 1;
+// 2: GYM-CRITIQUE-WORDS reworded every reason in the second person, so stored readings
+// are re-read once rather than quoting the old wording through the new critique.
+const RULE_VERSION = 2;
 
 const MOMENTUM_SPIKE = 'MOMENTUM_SPIKE';
 const BREAKOUT       = 'BREAKOUT';
@@ -69,6 +71,16 @@ function sideSign(side) {
   if (side === 'long') return 1;
   if (side === 'short') return -1;
   return null;
+}
+
+/** "1 bar", "2 bars" — a count of one is never plural. */
+function plural(n, word) {
+  return `${n} ${word}${Number(n) === 1 ? '' : 's'}`;
+}
+
+/** "an evening star", "a hammer" — the article follows the sound, not the spelling. */
+function article(word) {
+  return `${/^[aeiou]/i.test(String(word)) ? 'an' : 'a'} ${word}`;
 }
 
 /** Two decimals, so a reason reads the way it was measured. */
@@ -119,7 +131,7 @@ function momentumSpike(rows, sign, cfg) {
     if ((sign > 0) !== wentUp) continue;        // fading a spike is not trading it
     return answer(MOMENTUM_SPIKE,
       `a ${round2(range)}-point bar, ${round2(range / avg)}x the ${cfg.spikeLookback}-bar `
-      + `average of ${round2(avg)}, and the trade went its way`,
+      + `average of ${round2(avg)}, and you traded its way`,
       { spikeRange: round2(range), averageRange: round2(avg),
         multiple: round2(range / avg), barsFromEntry: recent.length - i });
   }
@@ -134,12 +146,12 @@ function breakout(rows, sign, entry, cfg) {
   const low  = Math.min(...window.map(b => Number(b.low)));
   if (sign > 0 && entry > high) {
     return answer(BREAKOUT,
-      `entered at ${entry}, above the ${cfg.breakoutLookback}-bar high of ${round2(high)}`,
+      `you entered at ${entry}, above the ${cfg.breakoutLookback}-bar high of ${round2(high)}`,
       { windowHigh: round2(high), windowLow: round2(low), entry });
   }
   if (sign < 0 && entry < low) {
     return answer(BREAKOUT,
-      `entered at ${entry}, below the ${cfg.breakoutLookback}-bar low of ${round2(low)}`,
+      `you entered at ${entry}, below the ${cfg.breakoutLookback}-bar low of ${round2(low)}`,
       { windowHigh: round2(high), windowLow: round2(low), entry });
   }
   return null;
@@ -181,7 +193,7 @@ function trendPullback(rows, sign, entry, cfg) {
     return answer(TREND_PULLBACK,
       `the ${cfg.trendLookback} bars before entry trended ${want}, then gave back `
       + `${round2(gaveBack)} of a ${round2(swing)}-point swing `
-      + `(${Math.round(100 * gaveBack / swing)}%) over ${span} bars, and the entry resumed it`,
+      + `(${Math.round(100 * gaveBack / swing)}%) over ${plural(span, 'bar')}, and your entry resumed it`,
       { trend: want, swing: round2(swing), gaveBack: round2(gaveBack),
         share: round2(gaveBack / swing), pullbackBars: span });
   }
@@ -210,9 +222,10 @@ function reversal(rows, sign, cfg) {
     const tags = (hit && hit.tags) || [];
     const found = tags.find(tag => wanted.includes(tag));
     if (!found) continue;
+    const name = found.replace(/-/g, ' ');
     return answer(REVERSAL,
-      `the ${cfg.trendLookback} bars before entry trended ${against}, and a ${found.replace(/-/g, ' ')} `
-      + `completed ${back === 0 ? 'on the last bar' : `${back} bars`} before the entry`,
+      `the ${cfg.trendLookback} bars before entry trended ${against}, and ${article(name)} `
+      + `completed ${back === 0 ? 'on the last bar' : `${plural(back, 'bar')} before the entry`}`,
       { trend: against, pattern: found, barsBeforeEntry: back });
   }
   return null;
@@ -239,7 +252,7 @@ function rangeFade(rows, sign, entry, cfg) {
   if (!((sign < 0 && atTop) || (sign > 0 && atBottom))) return null;
   return answer(RANGE_FADE,
     `a ${round2(span)}-point range over ${cfg.rangeLookback} bars (tight for bars averaging `
-    + `${round2(avg)}), entered at ${Math.round(where * 100)}% of it, trading back to the middle`,
+    + `${round2(avg)}), you entered at ${Math.round(where * 100)}% of it, trading back to the middle`,
     { rangeHigh: round2(high), rangeLow: round2(low), span: round2(span),
       averageRange: round2(avg), positionInRange: round2(where) });
 }
@@ -260,7 +273,7 @@ function detectSetup(trade, bars, context, config) {
     return answer(null, 'no bars saved before this entry', { barsUsed: 0 });
   }
   if (rows.length < MIN_BARS) {
-    return answer(null, `not enough bars before this entry (${rows.length}) to judge a setup`,
+    return answer(null, `not enough bars before this entry (${plural(rows.length, 'bar')}) to judge a setup`,
       { barsUsed: rows.length });
   }
   const entry = Number(t.entry_price);
@@ -278,5 +291,5 @@ function detectSetup(trade, bars, context, config) {
 module.exports = {
   RULE_VERSION, DEFAULT_CONFIG, ORDER, MIN_BARS,
   MOMENTUM_SPIKE, BREAKOUT, TREND_PULLBACK, REVERSAL, RANGE_FADE, UNCLASSIFIED,
-  detectSetup, barsBefore, sideSign, averageRange,
+  detectSetup, barsBefore, sideSign, averageRange, plural, article,
 };

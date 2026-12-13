@@ -177,7 +177,9 @@ test("a winner's verdict says it won and how it ended", () => {
 
 test("a loser's verdict says what it was taken against and what it cost", () => {
   const v = crit.critiqueTrade(loser()).verdict;
-  assert.match(v, /-\$155\.90/);
+  // GYM-CRITIQUE-WORDS: "you lost $155.90", not "lost -$155.90" — the word carries the sign.
+  assert.match(v, /you lost \$155\.90/);
+  assert.ok(!/lost -\$/.test(v));
   assert.match(v, /wait/i);
   assert.match(v, /17\.5/, 'and that price came back');
 });

@@ -21,7 +21,9 @@
  */
 
 /** Bumped when a line changes, so a stored critique can be told from a recomputed one. */
-const RULE_VERSION = 1;
+// 2: GYM-CRITIQUE-WORDS — every line now speaks to Jim as "you". Bumping the version is
+// what makes the stored critiques be written again, replacing the old wording in place.
+const RULE_VERSION = 2;
 
 /** A verdict is one sentence someone reads at a glance. */
 const VERDICT_MAX = 160;
@@ -53,6 +55,11 @@ function money(n) {
   if (v === null) return null;
   const s = `$${Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
   return v < 0 ? `-${s}` : s;
+}
+
+/** "1 minute", "2 minutes" — a count of one is never plural. */
+function plural(n, word) {
+  return `${n} ${word}${Number(n) === 1 ? '' : 's'}`;
 }
 
 /** Two decimals without trailing zeros: 17.5, not 17.50. */
@@ -122,25 +129,25 @@ function supportLines(input, sign, cfg) {
   const tally = patternTally(ctx && ctx.patterns, sign);
   if (tally && tally.withIt.length > 0) {
     const names = tally.withIt.map(p => p.title || p.tag).filter(Boolean).join(', ');
-    out.push(`${tally.withIt.length} of ${tally.total} patterns before entry pointed this way`
-      + (names ? ` (${names})` : ''));
+    out.push(`${tally.withIt.length} of ${tally.total} patterns before your entry pointed `
+      + `this way${names ? ` (${names})` : ''}`);
   }
 
   if (ctx && ctx.ai_verdict && aiAgrees(ctx, sign)) {
     const age = measured(ctx.ai_age_minutes);
-    out.push(`the app read "${ctx.ai_verdict}" ${ctx.ai_direction} before the entry`
-      + (age === null ? '' : `, ${age} min old`));
+    out.push(`the app read "${ctx.ai_verdict}" ${ctx.ai_direction} before you entered`
+      + (age === null ? '' : `, ${plural(age, 'minute')} old`));
   }
 
   if (t.exit_type === 'target') {
-    out.push(Number(t.exit_bracket) ? 'held to the target of its bracket'
-                                    : 'held to the target');
+    out.push(Number(t.exit_bracket) ? 'you held it to the target of its bracket'
+                                    : 'you held it to the target');
   }
 
   const forPts = measured(t.max_favorable_pts);
   const against = measured(t.max_adverse_pts);
   if (forPts !== null && against !== null && forPts > 0 && against <= forPts / 2) {
-    out.push(`it went ${pts(forPts)} pts its way against only ${pts(against)} pts of heat`);
+    out.push(`it went ${pts(forPts)} pts your way against only ${pts(against)} pts of heat`);
   }
   return out;
 }
@@ -153,21 +160,21 @@ function againstLines(input, sign, cfg) {
 
   if (ctx && ctx.ai_verdict && !aiAgrees(ctx, sign)) {
     const age = measured(ctx.ai_age_minutes);
-    out.push(`the app read "${ctx.ai_verdict}" before the entry, not this direction`
-      + (age === null ? '' : `, ${age} min old`));
+    out.push(`the app read "${ctx.ai_verdict}" before you entered, not this direction`
+      + (age === null ? '' : `, ${plural(age, 'minute')} old`));
   }
 
   const tally = patternTally(ctx && ctx.patterns, sign);
   if (tally && tally.against.length > tally.withIt.length) {
     const names = tally.against.map(p => p.title || p.tag).filter(Boolean).join(', ');
-    out.push(`${tally.against.length} of ${tally.total} patterns before entry pointed the `
-      + `other way${names ? ` (${names})` : ''}`);
+    out.push(`${tally.against.length} of ${tally.total} patterns before your entry pointed `
+      + `the other way${names ? ` (${names})` : ''}`);
   }
 
   // Counter-trend: the setup reading already worked the trend out; it is not redone here.
   const trend = input.setup && input.setup.features && input.setup.features.trend;
   if ((trend === 'up' && sign < 0) || (trend === 'down' && sign > 0)) {
-    out.push(`taken counter-trend — the 20 bars before entry trended ${trend}`);
+    out.push(`you traded counter-trend — the 20 bars before your entry trended ${trend}`);
   }
 
   const line = ema(input.bars, cfg.emaPeriod);
@@ -176,7 +183,7 @@ function againstLines(input, sign, cfg) {
   if (line !== null && avg !== null && avg > 0 && entry !== null) {
     const away = Math.abs(entry - line);
     if (away > cfg.lateEntryRangeMultiple * avg) {
-      out.push(`entered late in the move — ${pts(away)} pts from the ${cfg.emaPeriod}-bar `
+      out.push(`you entered late in the move — ${pts(away)} pts from the ${cfg.emaPeriod}-bar `
         + `average, ${pts(away / avg)}x a normal bar`);
     }
   }
@@ -211,10 +218,11 @@ function verdictOf(input, sign, supports, against) {
 
   let head = parts.join(' ');
   const tail = [];
-  if (net !== null) tail.push(net >= 0 ? `made ${money(net)}` : `lost ${money(net)}`);
-  if (t.exit_type === 'target') tail.push('held to target');
-  else if (t.exit_type === 'stop') tail.push('stopped out');
-  else if (t.exit_type === 'by_hand') tail.push('closed by hand');
+  // "you lost -$155.90" is a double negative; the word carries the sign.
+  if (net !== null) tail.push(net >= 0 ? `you made ${money(net)}` : `you lost ${money(-net)}`);
+  if (t.exit_type === 'target') tail.push('you held it to target');
+  else if (t.exit_type === 'stop') tail.push('you were stopped out');
+  else if (t.exit_type === 'by_hand') tail.push('you closed it by hand');
   if (after !== null && after > 0) tail.push(`price ran ${pts(after)} pts more after the exit`);
 
   let out = `${head}; ${tail.join(', ')}.`;
@@ -247,5 +255,5 @@ function critiqueTrade(input, config) {
 
 module.exports = {
   RULE_VERSION, VERDICT_MAX, DEFAULT_CONFIG, PROVISIONAL_FLAGS,
-  critiqueTrade, ema, averageRange, patternTally, sideSign,
+  critiqueTrade, ema, averageRange, patternTally, sideSign, plural,
 };
