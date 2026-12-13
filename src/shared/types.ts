@@ -92,6 +92,8 @@ export const IPC = {
   GYM_HABIT_TRADES:          'gymPnl:habitTrades',
   /** GYM-COACH-CARD: which period the coach card is about. */
   GYM_COACH_BASIS:           'gymPnl:coachBasis',
+  /** GYM-SHELL-COUNT: how many trades the record holds for one trading day. */
+  GYM_DAY_TRADES:            'gymPnl:dayTrades',
 } as const;
 
 // ---------------------------------------------------------------------------

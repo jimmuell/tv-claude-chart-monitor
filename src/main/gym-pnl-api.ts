@@ -41,6 +41,7 @@ export interface PnlApiDeps {
 export interface PnlApi {
   today(): string | null;
   coachBasis(): { today: string | null; todayTrades: number; recentDays: string[] };
+  dayTrades(day: unknown): { sessionDate: string | null; trades: number | null };
   habits(from: unknown, to: unknown): Record<string, unknown>;
   habitTrades(flag: string, from: unknown, to: unknown): Array<Record<string, unknown>>;
   period(from: unknown, to: unknown): Record<string, unknown>;
@@ -69,6 +70,21 @@ export function createPnlApi(deps: PnlApiDeps): PnlApi {
       const day = stamp === null ? null : sessions.sessionDateFor(stamp);
       if (!s || day === null) return { today: day, todayTrades: 0, recentDays: [] };
       return { today: day, todayTrades: s.tradeCountFor(day), recentDays: s.tradedDays(10) };
+    },
+
+    /**
+     * How many closed trades the record holds for one trading day (GYM-SHELL-COUNT).
+     *
+     * The panel's day line counts with this rather than with the session's roundTrips,
+     * which is contract-sides / 2. It is the same table the Paper period tab adds up, so
+     * the two screens cannot disagree. `trades` is null when the record is not open —
+     * "we cannot see it" is not the same fact as "none", and the line falls back instead.
+     */
+    dayTrades(day: unknown): { sessionDate: string | null; trades: number | null } {
+      const s = deps.store();
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(day ?? '')) ? String(day) : null;
+      if (!s || date === null) return { sessionDate: date, trades: null };
+      return { sessionDate: date, trades: s.tradeCountFor(date) };
     },
 
     /**

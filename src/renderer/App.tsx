@@ -875,6 +875,8 @@ const App: React.FC = () => {
   const [sessionState, setSessionState]       = useState<OrderImportState | null>(null);
   /** GYM-COACH-CARD: the costliest habit of the period, re-read when a trade closes. */
   const [coach, setCoach]                     = useState<coachView.CoachCard | null>(null);
+  /** GYM-SHELL-COUNT: the record's trade count for the day the line is showing. */
+  const [dayCount, setDayCount]               = useState<{ sessionDate: string | null; trades: number | null } | null>(null);
   const countdownRef                          = useRef<ReturnType<typeof setInterval> | null>(null);
   const copiedTimerRef                        = useRef<ReturnType<typeof setTimeout> | null>(null);
   const annotateErrTimerRef                   = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -991,6 +993,13 @@ const App: React.FC = () => {
       setCoach(coachView.coachCard({ habits, period, worstTrade: behind[0] ?? null }));
     } catch { /* the coach card is a nicety; it must never blank the panel */ }
   }, []);
+  /** GYM-SHELL-COUNT: how many trades the record holds for the day on screen. */
+  const loadDayCount = React.useCallback(async (sessionDate: string | null) => {
+    if (!sessionDate) { setDayCount(null); return; }
+    try { setDayCount(await window.api.getDayTrades(sessionDate)); }
+    catch { setDayCount(null); }   // a count we could not read is not a zero
+  }, []);
+
   useEffect(() => {
     const unsubStatus = window.api.onStatus((status, message) => {
       setLoadingMessage(mapLoadingMessage(status));
@@ -1041,6 +1050,8 @@ const App: React.FC = () => {
     const unsubSession = window.api.onSessionUpdate((state) => {
       setSessionState(state);
       void loadCoach();
+      // A trade closing changes the count for the day being shown, and nothing else does.
+      void loadDayCount(state?.session?.sessionDate ?? null);
     });
     void loadCoach();
 
@@ -1586,10 +1597,12 @@ const App: React.FC = () => {
       {/* GYM-PANEL-SHELL: layout B — today's money, the coach, then detail behind buttons.
           Classic panel skips all of this and leaves the old layout exactly as it was. */}
       {view === 'analysis' && !classicPanel && (() => {
-        const line = shellView.todayLine(pnlSnap, sessionState);
+        const line = shellView.todayLine(pnlSnap, sessionState, dayCount);
         return (
           <>
             <div className={`shell-today shell-${line.tone}`}>
+              {/* GYM-SHELL-COUNT: name the day when the figures are not today's. */}
+              {line.day && <span className="shell-day">{line.day}:</span>}
               <span className="shell-net">{line.net}</span>
               <span className="shell-pos">{line.position}</span>
               <span className="shell-trades">{line.trades}</span>

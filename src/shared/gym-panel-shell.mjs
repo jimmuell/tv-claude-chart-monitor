@@ -94,27 +94,67 @@ export function headerOf(snapshot) {
   return { title: 'TradingGYM', badge };
 }
 
+/** Weekday names, indexed the way the calendar does it. */
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
 /**
- * The one compact line under the header: today's money, what is open, how many trades.
+ * "Fri 12-11" for a session date, read straight off the calendar.
+ *
+ * A session date is a calendar label, not an instant, so it is parsed as UTC and no
+ * timezone conversion happens — none is needed, and one would move the day by a day.
+ */
+export function dayName(sessionDate) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(sessionDate ?? ''));
+  if (!m) return null;
+  const [, y, mo, d] = m;
+  const weekday = WEEKDAYS[new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d))).getUTCDay()];
+  return weekday ? `${weekday} ${mo}-${d}` : null;
+}
+
+/**
+ * The day to put in front of the line, or null when the figures are today's.
+ *
+ * Only named when the two days are both known AND differ: on a Sunday the newest session is
+ * Friday's, and an unlabelled "+$1,456.05" reads as money made today (GYM-SHELL-COUNT).
+ */
+export function dayPrefix(shown, current) {
+  if (!shown || !current || shown === current) return null;
+  return dayName(shown);
+}
+
+/**
+ * The one compact line under the header: the day's money, what is open, how many trades.
+ *
+ * `counts` is `{ sessionDate, trades }` read from the trade record — the same table the
+ * Paper period tab counts, so the two can never disagree. It is used only when it is for
+ * the day on screen and the account is the paper one the record holds; otherwise the line
+ * falls back to the session's own round trips, called that.
  *
  * When the feed cannot read the account this says so rather than showing zeros — a flat
  * zero and "we cannot see it" are different facts, and the panel has confused them before.
  */
-export function todayLine(snapshot, session) {
+export function todayLine(snapshot, session, counts) {
   const s = snapshot || {};
   if (s.dataAvailable === false) {
-    return { net: '—', tone: 'none', position: 'Not reading the account', trades: '—' };
+    return { net: '—', tone: 'none', position: 'Not reading the account', trades: '—', day: null };
   }
   // The money comes from the SESSION the tray shows, not from the panel's own snapshot:
   // PnlSnapshot.netPnl is TradingView's cumulative DOM reading, which is not today's. Put
   // on screen beside "no trades yet" it read as a day's profit that had not happened.
   const today = session && session.session ? session.session : null;
   const net = today ? measured(today.netPnl) : measured(s.netPnl);
-  // The session carries roundTrips (contract-sides / 2), which is NOT a count of trades —
-  // 45 trades of 5 lots is 265 round trips. It is called "RT" everywhere else in TVCM, so
-  // it is called that here rather than relabelled as something it is not.
-  const count = today ? (measured(today.roundTrips) ?? 0) : (measured(s.tradeCount) ?? 0);
-  const unit = today ? 'round trip' : 'trade';
+  // GYM-SHELL-COUNT: the count is the record's own closed trades, when the record can speak
+  // for this day and this account. The session's roundTrips is contract-sides / 2, which is
+  // NOT a count of trades — Friday's 45 trades were 265 contracts, so it read "265 round
+  // trips". gym_trades holds paper round trips only, so a live session must never borrow it;
+  // it then falls back to roundTrips, still called that rather than relabelled.
+  const shownDate = today && today.sessionDate ? String(today.sessionDate) : null;
+  const recorded = (counts && s.accountType === 'paper' && shownDate
+                    && String(counts.sessionDate) === shownDate)
+    ? measured(counts.trades) : null;
+  const count = recorded !== null ? recorded
+    : (today ? (measured(today.roundTrips) ?? 0) : (measured(s.tradeCount) ?? 0));
+  const unit = recorded !== null ? 'trade' : (today ? 'round trip' : 'trade');
   const open = s.openPosition || null;
   const unrealized = measured(s.unrealizedPnl);
 
@@ -129,6 +169,7 @@ export function todayLine(snapshot, session) {
     tone: net === null ? 'none' : (net < 0 ? 'loss' : 'win'),
     position,
     trades: count === 0 ? 'no trades yet' : `${count} ${unit}${count === 1 ? '' : 's'}`,
+    day: dayPrefix(shownDate, session && session.currentSession),
   };
 }
 

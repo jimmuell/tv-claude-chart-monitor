@@ -1708,6 +1708,8 @@ body {
 .shell-net { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .shell-win  .shell-net { color: var(--accent); }
 .shell-loss .shell-net { color: var(--bearish); }
+/* GYM-SHELL-COUNT: the day the figures belong to, when it is not today. */
+.shell-day { color: var(--text-secondary); font-weight: 600; letter-spacing: .02em; }
 .shell-pos { color: var(--text-primary); }
 .shell-trades { margin-left: auto; color: var(--text-secondary); }
 

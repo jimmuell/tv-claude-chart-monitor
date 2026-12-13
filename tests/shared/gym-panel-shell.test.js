@@ -159,6 +159,75 @@ test('with no session pushed yet it falls back to the snapshot, as before', () =
   assert.strictEqual(shell.todayLine(snap()).net, '+$142.50');
 });
 
+// ── GYM-SHELL-COUNT: trades, not contracts, and which day they are ────
+//
+// Chat found this in the prompt-96/97 screenshots: the line read "265 round trips" for
+// Friday 2026-12-11. That Friday had 45 trades and 265 contracts (530 contract-sides), so
+// "265" is the CONTRACT figure — roundTrips is contract-sides / 2, which on a day of
+// multi-lot trades equals contracts, never trades. The line also did not say the figures
+// were Friday's while the panel was being read on a Sunday.
+
+/** Friday as the session push describes it, with the day "now" belongs to alongside. */
+const friday = (currentSession) => ({
+  session: { sessionDate: '2026-12-11', netPnl: 1456.05, roundTrips: 265 },
+  currentSession,
+});
+
+test('the count is trades from the record, never the session\'s round trips', () => {
+  const line = shell.todayLine(snap(), friday('2026-12-11'),
+                               { sessionDate: '2026-12-11', trades: 45 });
+  assert.strictEqual(line.trades, '45 trades');
+  assert.ok(!/265/.test(line.trades), line.trades);
+});
+
+test('one trade reads as one trade, and a recorded day with none says so', () => {
+  assert.strictEqual(
+    shell.todayLine(snap(), friday('2026-12-11'), { sessionDate: '2026-12-11', trades: 1 }).trades,
+    '1 trade');
+  assert.match(
+    shell.todayLine(snap(), friday('2026-12-11'), { sessionDate: '2026-12-11', trades: 0 }).trades,
+    /no trades yet/);
+});
+
+test("a count for another day is never shown against this one", () => {
+  // A stale read must not be drawn on the wrong day; the line falls back to what it can
+  // defend instead, which is the session's own round trips, called that.
+  const line = shell.todayLine(snap(), friday('2026-12-11'),
+                               { sessionDate: '2026-12-10', trades: 36 });
+  assert.ok(!/36/.test(line.trades), line.trades);
+  assert.match(line.trades, /265 round trips/);
+});
+
+test('the trade record holds paper only, so a live session never borrows its count', () => {
+  const line = shell.todayLine(snap({ accountType: 'amp_live' }), friday('2026-12-11'),
+                               { sessionDate: '2026-12-11', trades: 45 });
+  assert.ok(!/45/.test(line.trades), line.trades);
+  assert.match(line.trades, /265 round trips/);
+});
+
+test('an unreadable count is not a zero', () => {
+  for (const bad of [null, undefined, { sessionDate: '2026-12-11', trades: null },
+                     { sessionDate: '2026-12-11', trades: 'lots' }]) {
+    assert.match(shell.todayLine(snap(), friday('2026-12-11'), bad).trades, /265 round trips/);
+  }
+});
+
+test('figures from an earlier trading day are prefixed with that day', () => {
+  // Read on Sunday, the newest session is Friday's: say so rather than let it read as today.
+  const line = shell.todayLine(snap(), friday('2026-12-13'),
+                               { sessionDate: '2026-12-11', trades: 45 });
+  assert.strictEqual(line.day, 'Fri 12-11');
+});
+
+test("today's own figures carry no day prefix", () => {
+  assert.strictEqual(shell.todayLine(snap(), friday('2026-12-11'),
+                                     { sessionDate: '2026-12-11', trades: 45 }).day, null);
+  // With no idea which day it is, the line does not guess one.
+  assert.strictEqual(shell.todayLine(snap(), friday(null)).day, null);
+  assert.strictEqual(shell.todayLine(snap(), null).day, null);
+  assert.strictEqual(shell.todayLine(snap()).day, null);
+});
+
 // ── The header ────────────────────────────────────────────────────────
 
 test('the header names the app and which money it is', () => {

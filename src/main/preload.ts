@@ -113,6 +113,9 @@ contextBridge.exposeInMainWorld('api', {
   /** GYM-COACH-CARD: which period the card is about — the choosing is in the module. */
   getCoachBasis: (): Promise<{ today: string | null; todayTrades: number; recentDays: string[] }> =>
     ipcRenderer.invoke(IPC.GYM_COACH_BASIS),
+  /** GYM-SHELL-COUNT: how many trades the record holds for one trading day. */
+  getDayTrades: (day: string): Promise<{ sessionDate: string | null; trades: number | null }> =>
+    ipcRenderer.invoke(IPC.GYM_DAY_TRADES, day),
   /** The costly-habit totals for a range, already worded (GYM-FLAGS-VIEW). */
   getHabits: (from: string, to: string): Promise<GymHabits> =>
     ipcRenderer.invoke(IPC.GYM_HABITS, from, to),

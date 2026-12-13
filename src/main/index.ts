@@ -2167,6 +2167,9 @@ app.on('ready', () => {
   ipcMain.handle(IPC.GYM_TODAY, () => pnlApi.today());
   ipcMain.handle(IPC.GYM_HABITS, (_e, from: string, to: string) => pnlApi.habits(from, to));
   ipcMain.handle(IPC.GYM_COACH_BASIS, () => pnlApi.coachBasis());
+  // GYM-SHELL-COUNT: the panel's day line counts trades with the record, not with
+  // contract-sides, and the Paper period tab counts the same rows.
+  ipcMain.handle(IPC.GYM_DAY_TRADES, (_e, day) => pnlApi.dayTrades(day));
   ipcMain.handle(IPC.GYM_HABIT_TRADES, (_e, flag: string, from: string, to: string) =>
     pnlApi.habitTrades(flag, from, to));
   // GYM-REPORT-XLSX: the same period, as a spreadsheet. It only ever creates a file.

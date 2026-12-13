@@ -140,3 +140,33 @@ test('with no record open the habits answer instead of throwing', () => {
   assert.deepStrictEqual(api.habits('2026-12-09', '2026-12-11').rows, []);
   assert.deepStrictEqual(api.habitTrades('EARLY_EXIT', '2026-12-09', '2026-12-11'), []);
 });
+
+// GYM-SHELL-COUNT: the panel's day line counts with this, and the Paper period tab counts
+// the same rows — one source of truth, so the two screens cannot disagree.
+
+test("one day's trade count is the same number the period report adds up", () => {
+  const { store, api } = wired();
+  store.save({ trades: [
+    trade('2026-12-10', 100, 5.9, { orderIds: ['a1', 'a2'] }),
+    trade('2026-12-11', 200, 5.9, { orderIds: ['b1', 'b2'] }),
+    trade('2026-12-11', 300, 11.8, { orderIds: ['c1', 'c2'], entryQty: 10, exitQty: 10,
+                                     contractSides: 20 }),
+  ] }, 'acct');
+
+  const day = api.dayTrades('2026-12-11');
+  assert.strictEqual(day.sessionDate, '2026-12-11');
+  assert.strictEqual(day.trades, 2, 'two trades, not the 30 contract-sides they carried');
+  assert.strictEqual(day.trades, api.period('2026-12-11', '2026-12-11').tradeCount);
+  assert.strictEqual(api.dayTrades('2026-12-12').trades, 0, 'a quiet day really is none');
+  store.close();
+});
+
+test('a day that is not a date, or a record not open yet, reads as unknown not zero', () => {
+  const { store, api } = wired();
+  for (const bad of [null, undefined, '', 'yesterday', '2026-13-45x']) {
+    assert.strictEqual(api.dayTrades(bad).trades, null, String(bad));
+  }
+  const closed = createPnlApi({ store: () => null, resets: () => [] });
+  assert.strictEqual(closed.dayTrades('2026-12-11').trades, null);
+  store.close();
+});

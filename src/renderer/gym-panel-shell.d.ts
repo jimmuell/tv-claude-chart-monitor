@@ -14,7 +14,12 @@ declare module '*/gym-panel-shell.mjs' {
   export function groupFor(classic: boolean, open: string | null): string | null;
   export function showsSection(group: string | null | undefined, section: string): boolean;
   export function headerOf(snapshot: unknown): { title: string; badge: string | null };
-  export function todayLine(snapshot: unknown, session?: unknown): {
-    net: string; tone: string; position: string; trades: string };
+  export function dayName(sessionDate: string | null | undefined): string | null;
+  export function dayPrefix(shown: string | null | undefined,
+                            current: string | null | undefined): string | null;
+  /** `counts` is the record's trade count for one day (GYM-SHELL-COUNT). */
+  export function todayLine(snapshot: unknown, session?: unknown,
+    counts?: { sessionDate: string | null; trades: number | null } | null): {
+    net: string; tone: string; position: string; trades: string; day: string | null };
   export function coachPlaceholder(): { heading: string; body: string };
 }
