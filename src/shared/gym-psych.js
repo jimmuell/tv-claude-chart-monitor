@@ -21,20 +21,22 @@
 const { stampToEpochSeconds } = require('./gym-candles.js');
 
 /** Bumped whenever a rule changes, so stored flags can be told apart from recomputed ones. */
-const RULE_VERSION = 1;
+// 2: GYM-REENTRY-RULE renamed REVENGE to QUICK_REENTRY and stopped counting stop-and-
+// reverse flips, so stored flags are recomputed once rather than keeping the old name.
+const RULE_VERSION = 2;
 
 const EARLY_EXIT        = 'EARLY_EXIT';
 const CUT_THEN_REVERSED = 'CUT_THEN_REVERSED';
-const REVENGE           = 'REVENGE';
+const QUICK_REENTRY     = 'QUICK_REENTRY';
 const OVERSIZE          = 'OVERSIZE';
-const FLAGS = [EARLY_EXIT, CUT_THEN_REVERSED, REVENGE, OVERSIZE];
+const FLAGS = [EARLY_EXIT, CUT_THEN_REVERSED, QUICK_REENTRY, OVERSIZE];
 
 /** Everything that decides whether a habit fired. Change these, not the code. */
 const DEFAULT_THRESHOLDS = {
   /** Points left on the table after a by-hand exit before it counts as early. */
   earlyExitPts: 4.0,
-  /** Minutes after a loss within which the next entry counts as revenge. */
-  revengeMinutes: 5,
+  /** Minutes after a loss within which the next entry counts as a quick re-entry. */
+  quickReentryMinutes: 5,
   /** How many times the recent median size counts as oversized. */
   oversizeMultiple: 2,
   /** How many previous trades set that median. */
@@ -135,27 +137,50 @@ function cutThenReversed(trade) {
 }
 
 /**
- * Rule 3 — entered within `revengeMinutes` of a losing trade's exit, the same trading day.
- * Flagged whatever it made; the habit is the speed, not the outcome. The cost is what this
+ * Rule 3 — a new trade entered soon after a losing one closed, the same trading day.
+ *
+ * **Named for what it measures, not for a motive.** The app cannot know why Jim took the
+ * trade, so "revenge" is gone; this says he entered again quickly, which is a fact.
+ *
+ * **A stop-and-reverse flip does not count.** One sell-10 can close a long 5 and open a
+ * short 5, so the two round trips touch at the same second in opposite directions — one
+ * deliberate action, not a re-entry after a pause. GYM-REVENGE-STATS found 24 of the 46
+ * trades the old rule flagged were exactly that, which is most of why it fired on 41% of
+ * everything. A same-second entry the SAME way round cannot be one reversing fill, so it
+ * still counts.
+ *
+ * Flagged whatever it made; the fact is the speed, not the outcome. The cost is what this
  * trade then lost, or nothing if it won.
  */
-function revenge(trade, previous, th) {
+function quickReentry(trade, previous, th) {
   const entry = stampToEpochSeconds(trade.entry_time);
   if (entry === null) return null;
+
+  // The LAST loss before this entry, not the first one found. Walking oldest-first and
+  // taking the first match meant that when the nearest loss was a flip, the rule reached
+  // further back and blamed an older one — which flagged 34 trades where 22 are re-entries.
+  let last = null;
   for (const p of previous) {
     if (p.session_date !== trade.session_date) continue;
     const net = measured(p.net_pnl);
     if (net === null || net >= 0) continue;
     const exit = stampToEpochSeconds(p.exit_time);
-    if (exit === null || entry < exit) continue;
-    const minutes = (entry - exit) / 60;
-    if (minutes > th.revengeMinutes) continue;
-    const mine = measured(trade.net_pnl) ?? 0;
-    return flag(trade, REVENGE,
-      `you entered ${plural(round2(minutes), 'minute')} after a losing trade closed`,
-      minutes, mine < 0 ? -mine : 0);
+    if (exit === null || exit > entry) continue;
+    if (last === null || exit > last.exit) last = { trade: p, exit };
   }
-  return null;
+  if (last === null) return null;
+
+  const seconds = entry - last.exit;
+  // A flip: the same second, the opposite way. One fill closed the loser and opened this
+  // trade, so it is one deliberate action rather than a re-entry after a pause. A
+  // same-second entry the SAME way round cannot be one reversing fill, so it still counts.
+  if (seconds === 0 && last.trade.side !== trade.side) return null;
+  const minutes = seconds / 60;
+  if (minutes > th.quickReentryMinutes) return null;
+  const mine = measured(trade.net_pnl) ?? 0;
+  return flag(trade, QUICK_REENTRY,
+    `you entered ${plural(round2(minutes), 'minute')} after a losing trade closed`,
+    minutes, mine < 0 ? -mine : 0);
 }
 
 /**
@@ -198,7 +223,7 @@ function flagsFor(trades, options) {
       const cut = cutThenReversed(trade);
       if (cut) out.push(cut);
     }
-    const rev = revenge(trade, seen, th);
+    const rev = quickReentry(trade, seen, th);
     if (rev) out.push(rev);
     const big = oversize(trade, seen, th);
     if (big) out.push(big);
@@ -209,6 +234,6 @@ function flagsFor(trades, options) {
 
 module.exports = {
   RULE_VERSION, FLAGS, DEFAULT_THRESHOLDS, MOVED_STOP_STATUS,
-  EARLY_EXIT, CUT_THEN_REVERSED, REVENGE, OVERSIZE,
+  EARLY_EXIT, CUT_THEN_REVERSED, QUICK_REENTRY, OVERSIZE,
   flagsFor, medianOf, round2, plural,
 };

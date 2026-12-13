@@ -1266,7 +1266,7 @@ test('recomputing one trade never touches another trade flags', () => {
   const b = saveOne(store, { orderIds: ['h3', 'h4'], closeTime: '2026-12-09 09:00:00' });
   store.replaceFlags([a, b], [
     { trade_key: a, flag: psychLib.EARLY_EXIT, rule_version: 1, rule: 'x', measure: 5, cost_usd: 100 },
-    { trade_key: b, flag: psychLib.REVENGE, rule_version: 1, rule: 'y', measure: 2, cost_usd: 50 },
+    { trade_key: b, flag: psychLib.QUICK_REENTRY, rule_version: 1, rule: 'y', measure: 2, cost_usd: 50 },
   ]);
   store.replaceFlags([a], []);
   assert.strictEqual(store.flagsFor(a).length, 0);
@@ -1280,7 +1280,7 @@ test('a flag for a trade outside the batch is refused, not quietly written', () 
   const key = saveOne(store, { orderIds: ['i1', 'i2'] });
   store.replaceFlags([key], [
     { trade_key: key, flag: psychLib.EARLY_EXIT, rule_version: 1, rule: 'x', measure: 1, cost_usd: 1 },
-    { trade_key: 'someone-else', flag: psychLib.REVENGE, rule_version: 1, rule: 'y', measure: 1, cost_usd: 9 },
+    { trade_key: 'someone-else', flag: psychLib.QUICK_REENTRY, rule_version: 1, rule: 'y', measure: 1, cost_usd: 9 },
   ]);
   assert.strictEqual(store.flagsFor('someone-else').length, 0);
   store.close();
@@ -1294,12 +1294,12 @@ test('the totals say how many of each habit and what each cost', () => {
   store.replaceFlags([a, b], [
     { trade_key: a, flag: psychLib.EARLY_EXIT, rule_version: 1, rule: 'x', measure: 5, cost_usd: 100 },
     { trade_key: b, flag: psychLib.EARLY_EXIT, rule_version: 1, rule: 'x', measure: 4, cost_usd: 60 },
-    { trade_key: b, flag: psychLib.REVENGE, rule_version: 1, rule: 'y', measure: 2, cost_usd: 25 },
+    { trade_key: b, flag: psychLib.QUICK_REENTRY, rule_version: 1, rule: 'y', measure: 2, cost_usd: 25 },
   ]);
   const totals = new Map(store.flagTotals().map(r => [r.flag, r]));
   assert.strictEqual(totals.get(psychLib.EARLY_EXIT).trades, 2);
   assert.strictEqual(totals.get(psychLib.EARLY_EXIT).cost_usd, 160);
-  assert.strictEqual(totals.get(psychLib.REVENGE).cost_usd, 25);
+  assert.strictEqual(totals.get(psychLib.QUICK_REENTRY).cost_usd, 25);
   store.close();
 });
 

@@ -26,7 +26,7 @@ const flagsOn = (trades, key) => of(trades).filter(f => f.trade_key === key).map
 test('the thresholds are one object, so Jim can change what "early" means', () => {
   const d = psych.DEFAULT_THRESHOLDS;
   assert.strictEqual(d.earlyExitPts, 4);
-  assert.strictEqual(d.revengeMinutes, 5);
+  assert.strictEqual(d.quickReentryMinutes, 5);
   assert.strictEqual(d.oversizeMultiple, 2);
   assert.strictEqual(d.oversizeLookback, 20);
   assert.strictEqual(d.oversizeMinPrior, 10);
@@ -108,31 +108,31 @@ test('entering within five minutes of a loss is flagged, on both the win and the
   const next  = t({ trade_key: 'r1', net_pnl: -80,
                     entry_time: '2026-12-11 10:04:00', exit_time: '2026-12-11 10:20:00' });
   const flags = of([loser, next]);
-  const f = flags.find(x => x.flag === psych.REVENGE);
+  const f = flags.find(x => x.flag === psych.QUICK_REENTRY);
   assert.ok(f, 'the trade taken straight after the loss is the flagged one');
   assert.strictEqual(f.trade_key, 'r1');
   assert.strictEqual(f.cost_usd, 80, 'what that trade then lost');
-  assert.strictEqual(flags.filter(x => x.flag === psych.REVENGE).length, 1,
-    'the losing trade itself is not revenge');
+  assert.strictEqual(flags.filter(x => x.flag === psych.QUICK_REENTRY).length, 1,
+    'the losing trade itself is not a re-entry');
 });
 
-test('a revenge trade that happened to win is still flagged, at no cost', () => {
+test('a quick re-entry that happened to win is still flagged, at no cost', () => {
   const loser = t({ trade_key: 'r2', net_pnl: -200, exit_time: '2026-12-11 10:00:00' });
   const next  = t({ trade_key: 'r3', net_pnl: 400,
                     entry_time: '2026-12-11 10:01:00', exit_time: '2026-12-11 10:20:00' });
-  const f = of([loser, next]).find(x => x.flag === psych.REVENGE);
-  assert.ok(f, 'the habit is the speed, not the outcome');
+  const f = of([loser, next]).find(x => x.flag === psych.QUICK_REENTRY);
+  assert.ok(f, 'the fact is the speed, not the outcome');
   assert.strictEqual(f.cost_usd, 0);
 });
 
-test('six minutes later is not revenge, and nor is a trade after a winner', () => {
+test('six minutes later is not a quick re-entry, and nor is a trade after a winner', () => {
   const loser = t({ trade_key: 'r4', net_pnl: -200, exit_time: '2026-12-11 10:00:00' });
   const late  = t({ trade_key: 'r5', entry_time: '2026-12-11 10:06:00' });
-  assert.ok(!of([loser, late]).some(x => x.flag === psych.REVENGE));
+  assert.ok(!of([loser, late]).some(x => x.flag === psych.QUICK_REENTRY));
 
   const winner = t({ trade_key: 'r6', net_pnl: 200, exit_time: '2026-12-11 10:00:00' });
   const after  = t({ trade_key: 'r7', entry_time: '2026-12-11 10:01:00' });
-  assert.ok(!of([winner, after]).some(x => x.flag === psych.REVENGE));
+  assert.ok(!of([winner, after]).some(x => x.flag === psych.QUICK_REENTRY));
 });
 
 test('a loss on the previous trading day cannot provoke today', () => {
@@ -140,7 +140,7 @@ test('a loss on the previous trading day cannot provoke today', () => {
                     exit_time: '2026-12-10 16:59:00' });
   const next  = t({ trade_key: 'r9', session_date: '2026-12-11',
                     entry_time: '2026-12-10 17:01:00' });
-  assert.ok(!of([loser, next]).some(x => x.flag === psych.REVENGE));
+  assert.ok(!of([loser, next]).some(x => x.flag === psych.QUICK_REENTRY));
 });
 
 // ── 4. OVERSIZE ───────────────────────────────────────────────────────
@@ -232,4 +232,102 @@ test('a trade with no exit type at all is left entirely alone', () => {
       after_exit_favorable_pts: 20, net_pnl: -100, max_adverse_pts: 1 })], 'u1'), [],
       JSON.stringify(bad));
   }
+});
+
+// ── GYM-REENTRY-RULE: "revenge" becomes "quick re-entry after a loss" ──
+//
+// The app cannot know motive, so the word goes. And prompt 92 showed that 24 of the 46
+// trades the old rule flagged were same-second stop-and-reverse FLIPS — one fill closing the
+// loser and opening the opposite trade. A flip is one deliberate action, not a re-entry
+// after a pause, and counting it as one made the flag fire on 41% of everything.
+
+test('the flag is named for what it measures, not for a motive', () => {
+  assert.strictEqual(psych.QUICK_REENTRY, 'QUICK_REENTRY');
+  assert.ok(psych.FLAGS.includes(psych.QUICK_REENTRY));
+  assert.ok(!psych.FLAGS.includes('REVENGE'), 'the old name is gone');
+  assert.strictEqual(psych.DEFAULT_THRESHOLDS.quickReentryMinutes, 5);
+});
+
+test('a same-second flip the other way is NOT a quick re-entry', () => {
+  // One sell-10 closes a long 5 and opens a short 5: the two round trips touch at the same
+  // second and the direction reverses. That is one decision, taken once.
+  const loser = t({ trade_key: 'f0', side: 'long', net_pnl: -200,
+                    exit_time: '2026-12-11 10:00:00' });
+  const flip  = t({ trade_key: 'f1', side: 'short', net_pnl: -80,
+                    entry_time: '2026-12-11 10:00:00', exit_time: '2026-12-11 10:20:00' });
+  assert.ok(!of([loser, flip]).some(x => x.flag === psych.QUICK_REENTRY),
+    'a flip is one action, not a re-entry after a loss');
+});
+
+test('a same-second re-entry in the SAME direction is still flagged', () => {
+  // Same second but the same way round cannot be one reversing fill, so it is a re-entry.
+  const loser = t({ trade_key: 'f2', side: 'long', net_pnl: -200,
+                    exit_time: '2026-12-11 10:00:00' });
+  const again = t({ trade_key: 'f3', side: 'long', net_pnl: -50,
+                    entry_time: '2026-12-11 10:00:00', exit_time: '2026-12-11 10:20:00' });
+  assert.ok(of([loser, again]).some(x => x.flag === psych.QUICK_REENTRY));
+});
+
+test('the window is more than 0 seconds and at most 5 minutes', () => {
+  const loser = (k) => t({ trade_key: k, side: 'long', net_pnl: -200,
+                           exit_time: '2026-12-11 10:00:00' });
+  const after = (k, stamp) => t({ trade_key: k, side: 'short', net_pnl: -40,
+                                  entry_time: stamp, exit_time: '2026-12-11 10:30:00' });
+  const fires = (stamp) => of([loser('l'), after('a', stamp)])
+    .some(x => x.flag === psych.QUICK_REENTRY);
+  assert.ok(fires('2026-12-11 10:00:01'), 'one second after counts');
+  assert.ok(fires('2026-12-11 10:05:00'), 'exactly five minutes counts');
+  assert.ok(!fires('2026-12-11 10:05:01'), 'five minutes and one second does not');
+});
+
+test('no rule or line anywhere says "revenge"', () => {
+  const trades = history(12).concat([
+    t({ trade_key: 'q1', side: 'short', net_pnl: -200, exit_time: '2026-12-11 10:00:00' }),
+    t({ trade_key: 'q2', side: 'short', net_pnl: -80, entry_time: '2026-12-11 10:02:00',
+        exit_time: '2026-12-11 10:20:00' }),
+  ]);
+  const words = of(trades).map(f => `${f.flag} ${f.rule}`).join(' ')
+    + Object.keys(psych.DEFAULT_THRESHOLDS).join(' ');
+  assert.ok(!/revenge/i.test(words), words);
+});
+
+test('the rule reads as a quick re-entry, with the gap', () => {
+  const loser = t({ trade_key: 'q3', side: 'long', net_pnl: -200,
+                    exit_time: '2026-12-11 10:00:00' });
+  const next  = t({ trade_key: 'q4', side: 'short', net_pnl: -80,
+                    entry_time: '2026-12-11 10:02:00', exit_time: '2026-12-11 10:20:00' });
+  const f = of([loser, next]).find(x => x.flag === psych.QUICK_REENTRY);
+  assert.match(f.rule, /you entered 2 minutes after a losing trade closed/i);
+  assert.strictEqual(f.cost_usd, 80);
+});
+
+test('a flip is judged against the LAST loss, not an older one further back', () => {
+  // 10:00 loss, then a flip of it at 10:02. The flip must not be flagged by reaching past
+  // its own loser to the 10:00 one — that is how 34 trades got flagged where 22 are real.
+  const older = t({ trade_key: 'a0', side: 'long', net_pnl: -100,
+                    entry_time: '2026-12-11 09:58:00', exit_time: '2026-12-11 10:00:00' });
+  const loser = t({ trade_key: 'a1', side: 'long', net_pnl: -60,
+                    entry_time: '2026-12-11 10:00:30', exit_time: '2026-12-11 10:02:00' });
+  const flip  = t({ trade_key: 'a2', side: 'short', net_pnl: -40,
+                    entry_time: '2026-12-11 10:02:00', exit_time: '2026-12-11 10:10:00' });
+  const flags = of([older, loser, flip]);
+  assert.ok(!flags.some(x => x.flag === psych.QUICK_REENTRY && x.trade_key === 'a2'),
+    'the flip is a flip, whatever happened earlier');
+  assert.ok(flags.some(x => x.flag === psych.QUICK_REENTRY && x.trade_key === 'a1'),
+    'but the trade 30 seconds after the 10:00 loss is still a re-entry');
+});
+
+test('the gap is measured to the most recent loss, so the minutes are right', () => {
+  const far  = t({ trade_key: 'b0', side: 'long', net_pnl: -100,
+                   entry_time: '2026-12-11 09:55:00', exit_time: '2026-12-11 09:58:00' });
+  const near = t({ trade_key: 'b1', side: 'long', net_pnl: -60,
+                   entry_time: '2026-12-11 09:58:30', exit_time: '2026-12-11 10:00:00' });
+  const next = t({ trade_key: 'b2', side: 'long', net_pnl: -40,
+                   entry_time: '2026-12-11 10:01:00', exit_time: '2026-12-11 10:10:00' });
+  const f = of([far, near, next]).find(x => x.flag === psych.QUICK_REENTRY && x.trade_key === 'b2');
+  assert.match(f.rule, /1 minute after/, 'one minute after the 10:00 loss, not three after 09:58');
+});
+
+test('the rule version was bumped so stored flags are recomputed once', () => {
+  assert.ok(psych.RULE_VERSION >= 2);
 });

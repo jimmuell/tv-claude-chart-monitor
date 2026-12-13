@@ -196,16 +196,32 @@ test('no claim is ever made about a habit from one trade', () => {
 
 // ── Provisional rules are marked ──────────────────────────────────────
 
-test('a revenge line says it is provisional, because the window is not settled', () => {
+test('a quick re-entry line is no longer marked provisional — Jim settled the window', () => {
   const r = crit.critiqueTrade(loser({
-    flags: [{ flag: psych.REVENGE, cost_usd: 155.90,
-              rule: 'entered 1.58 minutes after a losing trade closed' }] }));
+    flags: [{ flag: psych.QUICK_REENTRY, cost_usd: 155.90,
+              rule: 'you entered 1.58 minutes after a losing trade closed' }] }));
   const a = joined(r.against);
-  assert.match(a, /revenge|after a losing trade/i);
-  assert.match(a, /provisional/i, 'the 5-minute window is still Jim to decide');
+  assert.match(a, /quick re-entry|after a losing trade/i);
+  assert.ok(!/provisional/i.test(a), 'GYM-REENTRY-RULE: the 5-minute window is decided');
+  assert.ok(!/revenge/i.test(a));
 });
 
-test('the other flags are NOT marked provisional', () => {
+test('each flag is named in words Jim would use, not the constant', () => {
+  // "QUICK_REENTRY".toLowerCase() is "quick reentry", which is not what he agreed to.
+  assert.strictEqual(crit.flagWords(psych.QUICK_REENTRY), 'quick re-entry after a loss');
+  assert.strictEqual(crit.flagWords(psych.EARLY_EXIT), 'early exit');
+  assert.strictEqual(crit.flagWords(psych.OVERSIZE), 'bigger than usual');
+  for (const f of psych.FLAGS) {
+    assert.ok(crit.FLAG_WORDS[f], `${f} has no wording`);
+    assert.ok(!/_/.test(crit.flagWords(f)));
+  }
+  const r = crit.critiqueTrade(loser({
+    flags: [{ flag: psych.QUICK_REENTRY, cost_usd: 80, rule: 'you entered 2 minutes after' }] }));
+  assert.match(joined(r.against), /quick re-entry after a loss/);
+});
+
+test('nothing is marked provisional, because no rule is unsettled right now', () => {
+  assert.strictEqual(crit.PROVISIONAL_FLAGS.size, 0);
   const r = crit.critiqueTrade(loser());
   assert.ok(!/provisional/i.test(joined(r.against)));
 });

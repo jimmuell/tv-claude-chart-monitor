@@ -21,9 +21,10 @@
  */
 
 /** Bumped when a line changes, so a stored critique can be told from a recomputed one. */
+// 3: GYM-REENTRY-RULE renamed the quick-re-entry flag and dropped the provisional tag.
 // 2: GYM-CRITIQUE-WORDS — every line now speaks to Jim as "you". Bumping the version is
 // what makes the stored critiques be written again, replacing the old wording in place.
-const RULE_VERSION = 2;
+const RULE_VERSION = 3;
 
 /** A verdict is one sentence someone reads at a glance. */
 const VERDICT_MAX = 160;
@@ -37,10 +38,31 @@ const DEFAULT_CONFIG = {
 };
 
 /**
- * Flags whose rule Jim has not settled yet, so any line about them says so. REVENGE fires on
- * 41% of trades at the five-minute window (GYM-PSYCH-CALC §7.2) and is his to decide.
+ * Flags whose rule Jim has not settled yet, so any line about them says so.
+ *
+ * Empty since GYM-REENTRY-RULE: the five-minute window was the only unsettled one, and Jim
+ * settled it on 13 December once GYM-REVENGE-STATS showed that most of what it flagged were
+ * stop-and-reverse flips rather than re-entries. Kept rather than deleted because the next
+ * rule nobody has agreed on will want it.
  */
-const PROVISIONAL_FLAGS = new Set(['REVENGE']);
+const PROVISIONAL_FLAGS = new Set();
+
+/**
+ * How each habit flag is named to Jim. Spelled out rather than derived from the constant,
+ * because "QUICK_REENTRY".toLowerCase() gives "quick reentry" — and the point of
+ * GYM-REENTRY-RULE was that the words describe what happened, not a motive.
+ */
+const FLAG_WORDS = {
+  EARLY_EXIT: 'early exit',
+  CUT_THEN_REVERSED: 'cut then reversed',
+  QUICK_REENTRY: 'quick re-entry after a loss',
+  OVERSIZE: 'bigger than usual',
+};
+
+/** The flag in plain words, falling back to the constant made readable. */
+function flagWords(flag) {
+  return FLAG_WORDS[flag] ?? String(flag).toLowerCase().replace(/_/g, ' ');
+}
 
 /** A number, or null when nobody measured it — `0` is a number, `null` is not. */
 function measured(value) {
@@ -192,7 +214,7 @@ function againstLines(input, sign, cfg) {
     if (!f || !f.flag) continue;
     const cost = money(f.cost_usd);
     const mark = PROVISIONAL_FLAGS.has(f.flag) ? ' (provisional rule)' : '';
-    const what = String(f.flag).toLowerCase().replace(/_/g, ' ');
+    const what = flagWords(f.flag);
     out.push(`${what}: ${f.rule || 'flagged'}${cost && Number(f.cost_usd) > 0
       ? ` — cost ${cost}` : ''}${mark}`);
   }
@@ -256,4 +278,5 @@ function critiqueTrade(input, config) {
 module.exports = {
   RULE_VERSION, VERDICT_MAX, DEFAULT_CONFIG, PROVISIONAL_FLAGS,
   critiqueTrade, ema, averageRange, patternTally, sideSign, plural,
+  FLAG_WORDS, flagWords,
 };

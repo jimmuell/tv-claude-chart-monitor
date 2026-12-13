@@ -107,7 +107,7 @@ function critiqueLines() {
                             { title: 'Shooting Star', signal: 'bearish' },
                             { title: 'Hammer', signal: 'bullish' }] },
       flags: psychLines().slice(0, 2).map((rule, i) => ({
-        flag: i === 0 ? psych.EARLY_EXIT : psych.REVENGE, rule, cost_usd: 437.5 })),
+        flag: i === 0 ? psych.EARLY_EXIT : psych.QUICK_REENTRY, rule, cost_usd: 437.5 })),
       bars },
     { trade: { trade_key: 's', side: 'short', contracts: 5, net_pnl: -40, exit_type: 'stop' },
       setup: null, context: null, flags: [], bars: [] },
@@ -145,6 +145,12 @@ test('the lines that are about Jim address him as "you"', () => {
   const lines = everyLine().join(' | ');
   assert.match(lines, /\byour way\b/i, 'the excursion lines should say "your way"');
   assert.match(lines, /\byou\b/i);
+});
+
+test('no line uses the word "revenge" — the app cannot know motive', () => {
+  for (const line of everyLine()) {
+    assert.ok(!/revenge/i.test(line), `"revenge" in: ${line}`);
+  }
 });
 
 test('a count of one is never plural', () => {

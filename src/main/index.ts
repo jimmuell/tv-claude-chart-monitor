@@ -1423,7 +1423,7 @@ const gymPsych = sharedModule('gym-psych.js') as {
  * wording (GYM-TRADE-CRITIQUE).
  *
  * No AI — fixed sentences and the numbers already stored. The habit flags are recomputed
- * from `gym-psych.js` over the whole record first, because REVENGE and OVERSIZE need a
+ * from `gym-psych.js` over the whole record first, because QUICK_REENTRY and OVERSIZE need a
  * trade's history to be judged at all, and then stored so the critique and the flags table
  * can never disagree about the same trade.
  */
