@@ -9,6 +9,7 @@ import { nextMarkState } from '../shared/chart-mark.mjs';
 import { formatPrice as safePrice, formatRR as safeRR, formatLevelPrice } from '../shared/card-format.mjs';
 import SettingsPanel from './SettingsPanel';
 import * as shellView from '../shared/gym-panel-shell.mjs';
+import * as coachView from '../shared/gym-coach-card.mjs';
 import SetupStrip from './SetupStrip';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
@@ -38,6 +39,7 @@ const GDriveButton: React.FC<{
 }> = ({ onError }) => {
   const [gState, setGState]   = useState<GDriveState>('idle');
   const stateTimerRef         = useRef<ReturnType<typeof setTimeout> | null>(null);
+
 
   useEffect(() => {
     return () => { if (stateTimerRef.current) clearTimeout(stateTimerRef.current); };
@@ -871,6 +873,8 @@ const App: React.FC = () => {
   const [openGroup, setOpenGroup]             = useState<string | null>(null);
   /** GYM-PANEL-SHELL: the session the tray shows — the only source of today's net. */
   const [sessionState, setSessionState]       = useState<OrderImportState | null>(null);
+  /** GYM-COACH-CARD: the costliest habit of the period, re-read when a trade closes. */
+  const [coach, setCoach]                     = useState<coachView.CoachCard | null>(null);
   const countdownRef                          = useRef<ReturnType<typeof setInterval> | null>(null);
   const copiedTimerRef                        = useRef<ReturnType<typeof setTimeout> | null>(null);
   const annotateErrTimerRef                   = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -969,6 +973,24 @@ const App: React.FC = () => {
   }, []);
 
   // Subscribe to IPC events
+  /**
+   * GYM-COACH-CARD: picks the period, reads that period's habits, and takes the costliest
+   * trade behind the worst one. The wording is all in gym-coach-card.mjs; this only fetches.
+   */
+  const loadCoach = React.useCallback(async () => {
+    try {
+      const basis = await window.api.getCoachBasis();
+      const period = coachView.periodFor(basis);
+      if (!period) { setCoach(coachView.coachCard({ habits: null, period: null })); return; }
+      const habits = await window.api.getHabits(period.from, period.to);
+      const worst = (habits.rows ?? []).filter(r => r.cost > 0)
+        .sort((a, b) => b.cost - a.cost)[0] ?? null;
+      const behind = worst
+        ? await window.api.getHabitTrades(worst.flag, period.from, period.to)
+        : [];
+      setCoach(coachView.coachCard({ habits, period, worstTrade: behind[0] ?? null }));
+    } catch { /* the coach card is a nicety; it must never blank the panel */ }
+  }, []);
   useEffect(() => {
     const unsubStatus = window.api.onStatus((status, message) => {
       setLoadingMessage(mapLoadingMessage(status));
@@ -1014,7 +1036,13 @@ const App: React.FC = () => {
     const unsubNextTick = window.api.onNextTick((_nextMs) => { /* barCloseMs drives countdown */ });
 
     const unsubAcct = window.api.onPnlUpdate((snap) => { setPnlSnap(snap); });
-    const unsubSession = window.api.onSessionUpdate((state) => { setSessionState(state); });
+    // GYM-COACH-CARD: a trade closing pushes a new session, which is exactly when the
+    // costliest habit of the period can have changed. Read once on open, then on each push.
+    const unsubSession = window.api.onSessionUpdate((state) => {
+      setSessionState(state);
+      void loadCoach();
+    });
+    void loadCoach();
 
     const unsubAutoTrade = window.api.onAutoTradeStatus((status) => { setAutoTradeStatus(status); });
 
@@ -1559,7 +1587,6 @@ const App: React.FC = () => {
           Classic panel skips all of this and leaves the old layout exactly as it was. */}
       {view === 'analysis' && !classicPanel && (() => {
         const line = shellView.todayLine(pnlSnap, sessionState);
-        const coach = shellView.coachPlaceholder();
         return (
           <>
             <div className={`shell-today shell-${line.tone}`}>
@@ -1567,9 +1594,18 @@ const App: React.FC = () => {
               <span className="shell-pos">{line.position}</span>
               <span className="shell-trades">{line.trades}</span>
             </div>
-            <section className="shell-coach">
-              <h2>{coach.heading}</h2>
-              <p>{coach.body}</p>
+            <section className={`shell-coach shell-coach-${coach ? coach.tone : 'clear'}`}>
+              <h2>{coach ? coach.heading : 'COACH'}</h2>
+              <p className="shell-coach-lead">
+                {coach ? coach.headline : 'Reading the record\u2026'}
+              </p>
+              {coach?.support && <p className="shell-coach-support">{coach.support}</p>}
+              {coach?.button && coach.open && (
+                <button className="shell-coach-button"
+                        onClick={() => { void window.api.openPnlWindow(); }}>
+                  {coach.button}
+                </button>
+              )}
             </section>
           </>
         );

@@ -2166,6 +2166,7 @@ app.on('ready', () => {
   ipcMain.handle(IPC.PNL_WINDOW_OPEN, () => { openPnlWindow(); });
   ipcMain.handle(IPC.GYM_TODAY, () => pnlApi.today());
   ipcMain.handle(IPC.GYM_HABITS, (_e, from: string, to: string) => pnlApi.habits(from, to));
+  ipcMain.handle(IPC.GYM_COACH_BASIS, () => pnlApi.coachBasis());
   ipcMain.handle(IPC.GYM_HABIT_TRADES, (_e, flag: string, from: string, to: string) =>
     pnlApi.habitTrades(flag, from, to));
   // GYM-REPORT-XLSX: the same period, as a spreadsheet. It only ever creates a file.

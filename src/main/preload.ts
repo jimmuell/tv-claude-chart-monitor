@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC, OrderImportState, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
   SessionPatternScan, SessionMarksRequest, SessionMarksResult, AiMode, ChartChange,
-  GymSetup, SetupTagStatus } from '../shared/types';
+  GymSetup, SetupTagStatus, GymHabits, GymHabitTrade } from '../shared/types';
 
 contextBridge.exposeInMainWorld('api', {
   requestAnalysis: () => ipcRenderer.invoke(IPC.ANALYZE_RUN),
@@ -110,6 +110,15 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on(IPC.ORDER_IMPORT_PUSH, handler);
     return () => ipcRenderer.removeListener(IPC.ORDER_IMPORT_PUSH, handler);
   },
+  /** GYM-COACH-CARD: which period the card is about — the choosing is in the module. */
+  getCoachBasis: (): Promise<{ today: string | null; todayTrades: number; recentDays: string[] }> =>
+    ipcRenderer.invoke(IPC.GYM_COACH_BASIS),
+  /** The costly-habit totals for a range, already worded (GYM-FLAGS-VIEW). */
+  getHabits: (from: string, to: string): Promise<GymHabits> =>
+    ipcRenderer.invoke(IPC.GYM_HABITS, from, to),
+  /** The trades behind one habit, costliest first. */
+  getHabitTrades: (flag: string, from: string, to: string): Promise<GymHabitTrade[]> =>
+    ipcRenderer.invoke(IPC.GYM_HABIT_TRADES, flag, from, to),
   /** GYM-PANEL-SHELL: opens the Order History & P&L window, as the tray menu does. */
   openPnlWindow: (): Promise<void> => ipcRenderer.invoke(IPC.PNL_WINDOW_OPEN),
   // GYM-TAG-BUTTON: Jim's setup list and the one-click tag. Reads and writes the coaching

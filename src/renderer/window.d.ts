@@ -1,6 +1,6 @@
 import type { OrderImportState, AnalysisResult, AnalysisStatus, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
   SessionPatternScan, SessionMarksRequest, SessionMarksResult, ChartChange,
-  GymSetup, SetupTagStatus } from '../shared/types';
+  GymSetup, SetupTagStatus, GymHabits, GymHabitTrade } from '../shared/types';
 
 declare global {
   interface Window {
@@ -44,6 +44,10 @@ declare global {
       deleteCooldown(): Promise<{ deleted: boolean }>;
       /** GYM-PANEL-SHELL: the session the tray shows, pushed on every update. */
       onSessionUpdate(cb: (state: OrderImportState) => void): () => void;
+      /** GYM-COACH-CARD: which period the card is about. */
+      getCoachBasis(): Promise<{ today: string | null; todayTrades: number; recentDays: string[] }>;
+      getHabits(from: string, to: string): Promise<GymHabits>;
+      getHabitTrades(flag: string, from: string, to: string): Promise<GymHabitTrade[]>;
       /** GYM-PANEL-SHELL: opens the Order History & P&L window. */
       openPnlWindow(): Promise<void>;
       /** GYM-TAG-BUTTON: the Setup control's one read and its two writes. */

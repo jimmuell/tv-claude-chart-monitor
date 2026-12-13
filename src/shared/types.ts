@@ -90,6 +90,8 @@ export const IPC = {
   /** GYM-FLAGS-VIEW: the costly-habit totals for a range, and the trades behind one. */
   GYM_HABITS:                'gymPnl:habits',
   GYM_HABIT_TRADES:          'gymPnl:habitTrades',
+  /** GYM-COACH-CARD: which period the coach card is about. */
+  GYM_COACH_BASIS:           'gymPnl:coachBasis',
 } as const;
 
 // ---------------------------------------------------------------------------

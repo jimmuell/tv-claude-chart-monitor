@@ -40,6 +40,7 @@ export interface PnlApiDeps {
 
 export interface PnlApi {
   today(): string | null;
+  coachBasis(): { today: string | null; todayTrades: number; recentDays: string[] };
   habits(from: unknown, to: unknown): Record<string, unknown>;
   habitTrades(flag: string, from: unknown, to: unknown): Array<Record<string, unknown>>;
   period(from: unknown, to: unknown): Record<string, unknown>;
@@ -55,6 +56,19 @@ export function createPnlApi(deps: PnlApiDeps): PnlApi {
     today(): string | null {
       const stamp = stamps.epochToChicagoStamp((deps.now ?? Date.now)());
       return stamp === null ? null : sessions.sessionDateFor(stamp);
+    },
+
+    /**
+     * What the coach card needs to choose its period: which trading day it is, how many
+     * trades closed in it, and the days that actually traded. The choosing itself is in
+     * gym-coach-card.mjs, which the panel imports — one rule, in one place.
+     */
+    coachBasis(): { today: string | null; todayTrades: number; recentDays: string[] } {
+      const s = deps.store();
+      const stamp = stamps.epochToChicagoStamp((deps.now ?? Date.now)());
+      const day = stamp === null ? null : sessions.sessionDateFor(stamp);
+      if (!s || day === null) return { today: day, todayTrades: 0, recentDays: [] };
+      return { today: day, todayTrades: s.tradeCountFor(day), recentDays: s.tradedDays(10) };
     },
 
     /**

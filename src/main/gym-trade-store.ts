@@ -840,6 +840,23 @@ export class GymTradeStore {
     return { ...row, supports: list(row.supports_json), against: list(row.against_json) };
   }
 
+  /** How many trades closed in one trading day — what decides the coach card's period. */
+  tradeCountFor(sessionDate: string): number {
+    return (this.db.prepare(
+      'SELECT COUNT(*) AS n FROM gym_trades WHERE session_date = ? AND exit_time IS NOT NULL')
+      .get(sessionDate) as { n: number }).n;
+  }
+
+  /** The trading days that actually have trades, oldest first — weekends simply absent. */
+  tradedDays(limit = 10): string[] {
+    return (this.db.prepare(`
+      SELECT DISTINCT session_date FROM gym_trades
+      WHERE session_date IS NOT NULL AND exit_time IS NOT NULL
+      ORDER BY session_date DESC LIMIT ?
+    `).all(limit) as Array<{ session_date: string }>)
+      .map(r => r.session_date).reverse();
+  }
+
   /** Every habit flag on one trade. */
   flagsFor(tradeKey: string): GymTradeFlagRow[] {
     return this.db.prepare('SELECT * FROM gym_trade_flags WHERE trade_key=? ORDER BY flag')

@@ -1735,3 +1735,19 @@ body {
 .shell-button.active {
   color: #0b0e14; background: var(--accent); border-color: var(--accent); font-weight: 600;
 }
+
+/* GYM-COACH-CARD — the one costly habit worth leading with. */
+.shell-coach-lead {
+  margin: 0 0 3px; font-size: 13px; font-weight: 600; line-height: 1.4;
+  color: var(--text-primary);
+}
+.shell-coach-leak .shell-coach-lead  { color: var(--bearish); }
+.shell-coach-clear .shell-coach-lead { color: var(--accent); }
+.shell-coach-support { margin: 0; font-size: 11px; line-height: 1.5; color: var(--text-secondary); }
+.shell-coach-button {
+  min-height: 44px; margin-top: 8px; padding: 0 14px;
+  font: inherit; font-size: 12px; cursor: pointer;
+  color: var(--text-primary); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px;
+}
+.shell-coach-button:hover { border-color: var(--accent); color: var(--accent); }
