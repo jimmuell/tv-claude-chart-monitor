@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { liveSafetyBanner } from '../shared/live-safety';
 import ErrorBoundary from './ErrorBoundary';
-import type { AiMode, AnalysisResult, CommentaryResult, SetupVerdict, KeyLevel, LevelAnnotation, HighestProbabilityTrade, PnlSnapshot, CandlestickPattern, AlertCreatePayload, AlertCreateResult, AutoTradeStatus } from '../shared/types';
+import type { OrderImportState, AiMode, AnalysisResult, CommentaryResult, SetupVerdict, KeyLevel, LevelAnnotation, HighestProbabilityTrade, PnlSnapshot, CandlestickPattern, AlertCreatePayload, AlertCreateResult, AutoTradeStatus } from '../shared/types';
 import { parsePrice } from '../shared/utils';
 // TVCM-55. Both are ES modules: the renderer may not load CommonJS (TVCM-46).
 import { PatternDetail, PatternLibraryView, PatternWhere, SessionPatternsPanel } from './PatternView';
 import { nextMarkState } from '../shared/chart-mark.mjs';
 import { formatPrice as safePrice, formatRR as safeRR, formatLevelPrice } from '../shared/card-format.mjs';
 import SettingsPanel from './SettingsPanel';
+import * as shellView from '../shared/gym-panel-shell.mjs';
 import SetupStrip from './SetupStrip';
 
 // ── Icons ──────────────────────────────────────────────────────────────────
@@ -314,7 +315,15 @@ const CommentaryCard: React.FC<{
   timeframe?: string | null;
   /** Identifies this analysis, so a tripped section clears when the next one lands. */
   resetKey?: unknown;
-}> = ({ commentary, currentPrice, annotation, tradePlanCtrl, alertCtrl, patternCounts, timeframe, resetKey }) => {
+  /**
+   * GYM-PANEL-SHELL: which group of sections to render. 'all' is the classic panel and is
+   * the default, so nothing changes for a caller that does not pass it. Sections are
+   * HIDDEN, never removed — every line of logic below still runs.
+   */
+  group?: string | null;
+}> = ({ commentary, currentPrice, annotation, tradePlanCtrl, alertCtrl, patternCounts, timeframe, resetKey, group = 'all' }) => {
+  /** Whether one old section renders right now, by the rules in gym-panel-shell. */
+  const shows = (section: string) => shellView.showsSection(group, section);
   const [detailsOpen, setDetailsOpen] = React.useState(false);
   /** Which pattern card is expanded, by index. Null when all are collapsed. */
   const [openPattern, setOpenPattern] = React.useState<number | null>(null);
@@ -400,6 +409,7 @@ const CommentaryCard: React.FC<{
   return (
     <div className="commentary-card">
 
+      {shows('verdict') && (<>
       {/* Section A — Verdict + Headline */}
       <div className="commentary-section">
         <span
@@ -413,6 +423,8 @@ const CommentaryCard: React.FC<{
         </p>
       </div>
 
+      </>)}
+      {shows('patterns') && (<>
       {/* Section A1.5 — Candlestick Pattern Card */}
       <ErrorBoundary section="patterns" resetKeys={[resetKey]}>
       {hasPatterns && (
@@ -464,6 +476,8 @@ const CommentaryCard: React.FC<{
       )}
       </ErrorBoundary>
 
+      </>)}
+      {shows('todaysPatterns') && (<>
       {/* Section A1.6 — Today's patterns, from TVCM's own rules (TVCM-58). No AI call. */}
       <ErrorBoundary section="today&apos;s patterns" resetKeys={[resetKey]}>
       <div className="commentary-section">
@@ -472,6 +486,8 @@ const CommentaryCard: React.FC<{
       </div>
       </ErrorBoundary>
 
+      </>)}
+      {shows('bestSetup') && (<>
       {/* Section B2 — Best Setup (HPT) — moved before levels */}
       <ErrorBoundary section="best setup" resetKeys={[resetKey]}>
       {highest_probability_trade && (
@@ -530,6 +546,8 @@ const CommentaryCard: React.FC<{
       )}
       </ErrorBoundary>
 
+      </>)}
+      {shows('levels') && (<>
       {/* Section B — Watch These Levels (renamed from Key Levels) */}
       <ErrorBoundary section="levels" resetKeys={[resetKey]}>
       {hasLevels && (
@@ -619,6 +637,8 @@ const CommentaryCard: React.FC<{
       )}
       </ErrorBoundary>
 
+      </>)}
+      {shows('tradePlan') && (<>
       {/* Section C — Trade Plan */}
       <ErrorBoundary section="trade plan" resetKeys={[resetKey]}>
       {showTradePlan && trade_plan && (
@@ -668,6 +688,8 @@ const CommentaryCard: React.FC<{
       )}
       </ErrorBoundary>
 
+      </>)}
+      {shows('whatNow') && (<>
       {/* Section F — What Now / What Not */}
       <div className="commentary-section">
         <div className="what-row">
@@ -729,6 +751,8 @@ const CommentaryCard: React.FC<{
         </div>
       )}
 
+      </>)}
+      {shows('bottomLine') && (<>
       {/* Section G — Bottom line + callouts */}
       <div className="commentary-section" style={{ marginBottom: 0, marginTop: 8 }}>
         <p className="bottom-line">{bottom_line}</p>
@@ -746,6 +770,7 @@ const CommentaryCard: React.FC<{
         )}
       </div>
 
+      </>)}
     </div>
   );
 };
@@ -840,6 +865,12 @@ const App: React.FC = () => {
   // Kept only for accountType, which drives the live-money safety banner. P&L itself
   // lives in the Order History & P&L window now.
   const [pnlSnap, setPnlSnap]                 = useState<PnlSnapshot | null>(null);
+  /** GYM-PANEL-SHELL: the old layout, as a safety net. Off unless Jim turns it on. */
+  const [classicPanel, setClassicPanel]       = useState(shellView.CLASSIC_DEFAULT);
+  /** Which detail button is open. Remembered for the session, closed on each launch. */
+  const [openGroup, setOpenGroup]             = useState<string | null>(null);
+  /** GYM-PANEL-SHELL: the session the tray shows — the only source of today's net. */
+  const [sessionState, setSessionState]       = useState<OrderImportState | null>(null);
   const countdownRef                          = useRef<ReturnType<typeof setInterval> | null>(null);
   const copiedTimerRef                        = useRef<ReturnType<typeof setTimeout> | null>(null);
   const annotateErrTimerRef                   = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -863,6 +894,7 @@ const App: React.FC = () => {
       setPersistLevels(s.persistLevels);
       persistLevelsRef.current = s.persistLevels;
       setAutoTrade(s.autoTrade);
+      setClassicPanel(s.classicPanel === true);
       setAutoTradeTestMode(s.autoTradeTestMode);
       setAutoTradeStopDollars(s.autoTradeStopDollars ?? 15);
       setAutoTradeTargetDollars(s.autoTradeTargetDollars ?? 30);
@@ -982,6 +1014,7 @@ const App: React.FC = () => {
     const unsubNextTick = window.api.onNextTick((_nextMs) => { /* barCloseMs drives countdown */ });
 
     const unsubAcct = window.api.onPnlUpdate((snap) => { setPnlSnap(snap); });
+    const unsubSession = window.api.onSessionUpdate((state) => { setSessionState(state); });
 
     const unsubAutoTrade = window.api.onAutoTradeStatus((status) => { setAutoTradeStatus(status); });
 
@@ -994,7 +1027,7 @@ const App: React.FC = () => {
       unsubStatus();
       unsubAnalysis();
       unsubNextTick();
-      unsubAcct();
+      unsubAcct(); unsubSession();
       unsubAutoTrade();
     };
   }, []);
@@ -1329,6 +1362,7 @@ const App: React.FC = () => {
                 one bad card froze this section for 43 analyses (TVCM-59). */}
             <ErrorBoundary section="analysis card" resetKeys={[result.closedBarTime]}>
             <CommentaryCard
+              group={shellView.groupFor(classicPanel, openGroup)}
               commentary={result.commentary}
               currentPrice={result.closedBarPrice}
               patternCounts={result.patternCounts}
@@ -1403,7 +1437,17 @@ const App: React.FC = () => {
           </div>
         ) : (
           <div className="header-row1">
-            <h1 className="title">Trading Analyzer</h1>
+            {classicPanel
+              ? <h1 className="title">Trading Analyzer</h1>
+              : (() => {
+                  const h = shellView.headerOf(pnlSnap);
+                  return (
+                    <h1 className="title">
+                      {h.title}
+                      {h.badge && <span className={`shell-badge shell-badge-${h.badge.toLowerCase()}`}>{h.badge}</span>}
+                    </h1>
+                  );
+                })()}
             <div className="header-actions">
               {autoTrade && autoTradeTestMode && result && (
                 <>
@@ -1511,8 +1555,47 @@ const App: React.FC = () => {
         <ModeStrip mode={aiMode} onToggleOffHours={handleToggleOffHours} busy={offHoursBusy} />
       )}
 
+      {/* GYM-PANEL-SHELL: layout B — today's money, the coach, then detail behind buttons.
+          Classic panel skips all of this and leaves the old layout exactly as it was. */}
+      {view === 'analysis' && !classicPanel && (() => {
+        const line = shellView.todayLine(pnlSnap, sessionState);
+        const coach = shellView.coachPlaceholder();
+        return (
+          <>
+            <div className={`shell-today shell-${line.tone}`}>
+              <span className="shell-net">{line.net}</span>
+              <span className="shell-pos">{line.position}</span>
+              <span className="shell-trades">{line.trades}</span>
+            </div>
+            <section className="shell-coach">
+              <h2>{coach.heading}</h2>
+              <p>{coach.body}</p>
+            </section>
+          </>
+        );
+      })()}
+
       {/* GYM-TAG-BUTTON: which setup is being traded, in one click. */}
       {view === 'analysis' && <SetupStrip />}
+
+      {/* GYM-PANEL-SHELL: one button per group of the old sections. Nothing was deleted —
+          each button reveals its sections in place, and a second click closes them. */}
+      {view === 'analysis' && !classicPanel && (
+        <nav className="shell-buttons">
+          {shellView.BUTTONS.map(b => (
+            <button
+              key={b.key}
+              className={`shell-button${openGroup === b.key ? ' active' : ''}`}
+              aria-expanded={b.opens === 'section' ? openGroup === b.key : undefined}
+              onClick={() => {
+                if (b.opens === 'window') { void window.api.openPnlWindow(); return; }
+                if (b.opens === 'view') { setView('settings'); return; }
+                setOpenGroup(cur => shellView.nextOpen(cur, b.key));
+              }}
+            >{b.label}</button>
+          ))}
+        </nav>
+      )}
 
       {renderBody()}
 

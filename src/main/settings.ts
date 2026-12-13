@@ -5,6 +5,7 @@ import type { AppSettings } from '../shared/types';
 
 const DEFAULTS: AppSettings = {
   autoDraw:              false,
+  classicPanel:          false,   // GYM-PANEL-SHELL: the new layout unless Jim says otherwise
   autoRefresh:           true,
   persistLevels:         false,
   notifications:         true,

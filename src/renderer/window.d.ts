@@ -1,4 +1,4 @@
-import type { AnalysisResult, AnalysisStatus, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
+import type { OrderImportState, AnalysisResult, AnalysisStatus, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
   SessionPatternScan, SessionMarksRequest, SessionMarksResult, ChartChange,
   GymSetup, SetupTagStatus } from '../shared/types';
 
@@ -42,6 +42,10 @@ declare global {
       getCooldownStatus(): Promise<{ active: boolean; remainingMs: number }>;
       getTradeWindowStatus(): Promise<{ inWindow: boolean; remainingSecs: number; opensInSecs: number }>;
       deleteCooldown(): Promise<{ deleted: boolean }>;
+      /** GYM-PANEL-SHELL: the session the tray shows, pushed on every update. */
+      onSessionUpdate(cb: (state: OrderImportState) => void): () => void;
+      /** GYM-PANEL-SHELL: opens the Order History & P&L window. */
+      openPnlWindow(): Promise<void>;
       /** GYM-TAG-BUTTON: the Setup control's one read and its two writes. */
       getSetupTagStatus(): Promise<SetupTagStatus>;
       setPendingSetupTag(setupId: number | null): Promise<{ ok: boolean; reason: string | null }>;

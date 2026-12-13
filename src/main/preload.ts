@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
+import { IPC, OrderImportState, AnalysisResult, LevelAnnotation, AppSettings, KeyStatus, PnlSnapshot, PatternMarker, AlertCreatePayload, AlertCreateResult, AutoTradeAttempt, AutoTradeStatus, ChartMarkPayload, ChartMarkResult,
   SessionPatternScan, SessionMarksRequest, SessionMarksResult, AiMode, ChartChange,
   GymSetup, SetupTagStatus } from '../shared/types';
 
@@ -100,6 +100,18 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke(IPC.TRADE_WINDOW_STATUS),
   deleteCooldown: (): Promise<{ deleted: boolean }> =>
     ipcRenderer.invoke(IPC.COOLDOWN_DELETE),
+  /**
+   * GYM-PANEL-SHELL: the session the tray and the P&L window show, pushed on every
+   * update. The panel's own PnlSnapshot is TradingView's cumulative DOM reading, which
+   * is NOT today's net — see the report.
+   */
+  onSessionUpdate: (cb: (state: OrderImportState) => void): (() => void) => {
+    const handler = (_e: unknown, state: OrderImportState) => cb(state);
+    ipcRenderer.on(IPC.ORDER_IMPORT_PUSH, handler);
+    return () => ipcRenderer.removeListener(IPC.ORDER_IMPORT_PUSH, handler);
+  },
+  /** GYM-PANEL-SHELL: opens the Order History & P&L window, as the tray menu does. */
+  openPnlWindow: (): Promise<void> => ipcRenderer.invoke(IPC.PNL_WINDOW_OPEN),
   // GYM-TAG-BUTTON: Jim's setup list and the one-click tag. Reads and writes the coaching
   // record only — none of it goes anywhere near an order.
   getSetupTagStatus: (): Promise<SetupTagStatus> =>

@@ -46,6 +46,8 @@ export const IPC = {
   ORDER_IMPORT_SESSIONS:     'orderImport:sessions',
   ORDER_IMPORT_DETAIL:       'orderImport:detail',
   PNL_WINDOW_CLOSE:          'pnlWindow:close',
+  /** GYM-PANEL-SHELL: the panel's Reports button opens the P&L window. */
+  PNL_WINDOW_OPEN:           'pnlWindow:open',
   PAPER_MODE_GET:            'paperMode:get',
   PAPER_MODE_SET:            'paperMode:set',
   PAPER_MODE_PUSH:           'paperMode:push',
@@ -827,6 +829,8 @@ export type KeyStatus = 'env' | 'override' | 'missing';
 export type TradeSession = 'number' | 'full' | 'all';
 
 export interface AppSettings {
+  /** GYM-PANEL-SHELL: show the old panel layout exactly, as a safety net. Default off. */
+  classicPanel?:       boolean;
   autoDraw:            boolean;
   autoRefresh:         boolean;
   persistLevels:       boolean;

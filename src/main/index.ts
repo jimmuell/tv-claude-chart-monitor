@@ -2162,6 +2162,8 @@ app.on('ready', () => {
   ipcMain.handle(IPC.GYM_BALANCES_GET, () => pnlApi.balances());
   ipcMain.handle(IPC.GYM_BALANCE_SET, (_e, segment: number, amount: unknown) =>
     pnlApi.setBalance(segment, amount));
+  // GYM-PANEL-SHELL: the panel's Reports button opens the window the tray already opens.
+  ipcMain.handle(IPC.PNL_WINDOW_OPEN, () => { openPnlWindow(); });
   ipcMain.handle(IPC.GYM_TODAY, () => pnlApi.today());
   ipcMain.handle(IPC.GYM_HABITS, (_e, from: string, to: string) => pnlApi.habits(from, to));
   ipcMain.handle(IPC.GYM_HABIT_TRADES, (_e, flag: string, from: string, to: string) =>
