@@ -85,6 +85,9 @@ export const IPC = {
   GYM_EXPORT_XLSX:           'gymPnl:exportXlsx',
   /** GYM-REPORT-PDF: the same period, printed for paper. */
   GYM_EXPORT_PDF:            'gymPnl:exportPdf',
+  /** GYM-FLAGS-VIEW: the costly-habit totals for a range, and the trades behind one. */
+  GYM_HABITS:                'gymPnl:habits',
+  GYM_HABIT_TRADES:          'gymPnl:habitTrades',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -162,6 +165,34 @@ export interface GymPeriodPnl {
   segments: Array<{ segment: number; tradeCount: number; grossPnl: number;
                     fees: number; netPnl: number; contracts: number }>;
   days: GymPeriodDay[];
+}
+
+/** One costly-habit row for a period (GYM-FLAGS-VIEW). */
+export interface GymHabitRow {
+  flag: string;
+  label: string;
+  trades: number;
+  tradesText: string;
+  cost: number;
+  costText: string;
+}
+
+/** The costly-habit block for a range. */
+export interface GymHabits {
+  rows: GymHabitRow[];
+  totalCost: number;
+  note: string;
+}
+
+/** One trade behind a habit row. */
+export interface GymHabitTrade {
+  trade_key: string;
+  exit_time: string | null;
+  side: string | null;
+  contracts: number;
+  net_pnl: number | null;
+  cost_usd: number;
+  rule: string | null;
 }
 
 /** What the panel's Setup control draws itself from (GYM-TAG-BUTTON). */

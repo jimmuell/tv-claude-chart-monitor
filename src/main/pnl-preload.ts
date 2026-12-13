@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { IPC } from '../shared/types';
 import type { OrderImportState, SessionDetail, SessionListItem, MergedPnlState,
               Correction, MissingFillSuggestion, GymSetup,
-              GymPeriodPnl, GymSegmentBalance } from '../shared/types';
+              GymPeriodPnl, GymSegmentBalance, GymHabits, GymHabitTrade } from '../shared/types';
 
 // The Order History & P&L window's only link to the app. It reads; it never writes,
 // never touches TradingView, and never places an order.
@@ -52,6 +52,12 @@ contextBridge.exposeInMainWorld('pnlApi', {
   exportPeriodPdf: (from: string, to: string): Promise<{ ok: boolean; filePath: string | null;
     folder: string; pages: number; tradeRows: number; tookMs: number; error: string | null }> =>
     ipcRenderer.invoke(IPC.GYM_EXPORT_PDF, from, to),
+  /** GYM-FLAGS-VIEW: the costly-habit totals for a range, already worded. */
+  getHabits: (from: string, to: string): Promise<GymHabits> =>
+    ipcRenderer.invoke(IPC.GYM_HABITS, from, to),
+  /** The trades behind one habit row. */
+  getHabitTrades: (flag: string, from: string, to: string): Promise<GymHabitTrade[]> =>
+    ipcRenderer.invoke(IPC.GYM_HABIT_TRADES, flag, from, to),
   /** Which trading day it is — the 17:00 rule lives in main, never in the window. */
   getTradingDay: (): Promise<string | null> => ipcRenderer.invoke(IPC.GYM_TODAY),
   /** GYM-PNL-VIEW: every figure for a range of trading days, in one read. */

@@ -20,10 +20,18 @@ const gymPnl = sharedModule('gym-pnl.js') as {
   periodPnl: (input: unknown) => Record<string, unknown>;
 };
 const rows = sharedModule('gym-report-rows.js') as {
-  workbookOf: (period: unknown, trades: unknown[]) => {
+  workbookOf: (period: unknown, trades: unknown[], habits: unknown) => {
     sheets: string[]; data: unknown[][][]; stickyRowsCount: number };
   freeNameFor: (from: string, to: string, taken: (n: string) => boolean) => string;
 };
+// GYM-FLAGS-VIEW: the same worded rows the screen shows, so the file cannot disagree with it.
+const gymHabits = sharedModule('gym-habits.js') as {
+  habitRows: (totals: unknown[]) => Array<Record<string, unknown>>;
+  labelFor: (flag: string) => string;
+  totalCost: (rows: unknown[]) => number;
+  NOT_MEASURED_NOTE: string;
+};
+const gymPsych = sharedModule('gym-psych.js') as { RULE_VERSION: number };
 
 /** Where reports land. Jim's own Documents, not inside the app's data. */
 export function reportFolder(): string {
@@ -139,7 +147,17 @@ export async function buildPeriodWorkbook(deps: ReportDeps, from: unknown, to: u
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const ExcelJS = require('exceljs');
     const trades = tradesInRange(store, String(period.from), String(period.to));
-    const wb = rows.workbookOf(period, trades);
+    // The habits flagged on each trade, for the Trades sheet's column.
+    const byTrade = store.flagsByTrade(String(period.from), String(period.to),
+      gymPsych.RULE_VERSION);
+    for (const t of trades) {
+      t.habitLabels = (byTrade[String(t.trade_key)] ?? []).map(f => gymHabits.labelFor(f));
+    }
+    const totals = store.flagTotals(String(period.from), String(period.to), gymPsych.RULE_VERSION);
+    const habitRows = gymHabits.habitRows(totals);
+    const habits = { rows: habitRows, totalCost: gymHabits.totalCost(habitRows),
+                     note: gymHabits.NOT_MEASURED_NOTE };
+    const wb = rows.workbookOf(period, trades, habits);
 
     fs.mkdirSync(folder, { recursive: true });
     // Never overwrite: a report already written may already have been sent somewhere.

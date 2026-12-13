@@ -86,6 +86,25 @@ function summaryBlock(p) {
   </section>`;
 }
 
+/**
+ * The costly habits block on page one (GYM-FLAGS-VIEW). Rows from `gym-habits.js`, the same
+ * module the screen and the spreadsheet use.
+ */
+function habitsBlock(habits) {
+  const rows = (habits && habits.rows) || [];
+  const lines = rows.length === 0
+    ? '<div class="row"><span class="k">No costly habits flagged in this period</span>'
+      + '<span class="v"></span><span class="n"></span></div>'
+    : rows.map(r => `<div class="row"><span class="k">${esc(r.label)}</span>`
+        + `<span class="v">${esc(r.costText)}</span>`
+        + `<span class="n">${esc(r.tradesText)}</span></div>`).join('');
+  return `
+  <h2 class="tight">Costly habits</h2>
+  <section class="summary">${lines}
+    <p class="basis">${esc((habits && habits.note) || '')}</p>
+  </section>`;
+}
+
 /** The by-day table — one row per trading day in the range, quiet days included. */
 function dayTable(p) {
   const rows = (p.days || []).map(d => `
@@ -143,6 +162,7 @@ function tradeTable(trades) {
 function periodReportHtml(period, trades, options) {
   const p = period || {};
   const generatedAt = (options && options.generatedAt) || '';
+  const habits = (options && options.habits) || null;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>TradingGYM ${esc(p.from)} to ${esc(p.to)}</title>
@@ -152,6 +172,7 @@ function periodReportHtml(period, trades, options) {
   body { font: 11px/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; margin: 0; }
   h1 { font-size: 19px; margin: 0 0 2px; }
   h2 { font-size: 13px; margin: 18px 0 6px; page-break-after: avoid; }
+  h2.tight { margin-top: 14px; }
   .sub { color: #555; font-size: 11px; margin: 0 0 14px; }
   .summary { border-top: 1px solid #333; padding-top: 8px; }
   .row { display: flex; gap: 10px; padding: 3px 0; border-bottom: 1px solid #e3e3e3; }
@@ -176,6 +197,7 @@ function periodReportHtml(period, trades, options) {
   <h1>TradingGYM — Paper period ${esc(p.from)} to ${esc(p.to)}</h1>
   <p class="sub">Paper trading record · generated ${esc(generatedAt)} CT</p>
   ${summaryBlock(p)}
+  ${habitsBlock(habits)}
   ${dayTable(p)}
   ${tradeTable(trades)}
   <p class="foot">Generated ${esc(generatedAt)} CT from TVCM's own trade record.
@@ -196,4 +218,5 @@ function freePdfNameFor(from, to, taken) {
   return name;
 }
 
-module.exports = { periodReportHtml, pdfNameFor, freePdfNameFor, esc, money, count };
+module.exports = { periodReportHtml, habitsBlock, pdfNameFor, freePdfNameFor,
+                   esc, money, count };

@@ -1456,3 +1456,63 @@ test('a critique written end to end from the store reads as sentences', () => {
   }
   store.close();
 });
+
+// ── GYM-FLAGS-VIEW: the habit totals a period shows ───────────────────
+
+test('flag totals and the trades behind them are filtered by rule version', () => {
+  // While a rule change is being recomputed the table holds rows from both versions. A
+  // screen that summed across them would show the old flag beside the new one.
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const a = saveOne(store, { orderIds: ['v1', 'v2'] });
+  const b = saveOne(store, { orderIds: ['v3', 'v4'], closeTime: '2026-12-09 09:00:00' });
+  store.replaceFlags([a], [{ trade_key: a, flag: 'OLD_NAME', rule_version: 1,
+    rule: 'x', measure: 1, cost_usd: 99 }]);
+  store.replaceFlags([b], [{ trade_key: b, flag: psychLib.QUICK_REENTRY, rule_version: 2,
+    rule: 'you entered 2 minutes after a losing trade closed', measure: 2, cost_usd: 50 }]);
+
+  const v2 = store.flagTotals(undefined, undefined, 2);
+  assert.strictEqual(v2.length, 1, 'only the current rules are counted');
+  assert.strictEqual(v2[0].flag, psychLib.QUICK_REENTRY);
+  assert.strictEqual(v2[0].cost_usd, 50);
+  assert.strictEqual(store.flagTotals().length, 2, 'unfiltered still sees both');
+
+  const behind = store.flagTrades(psychLib.QUICK_REENTRY, undefined, undefined, 2);
+  assert.strictEqual(behind.length, 1);
+  assert.strictEqual(behind[0].trade_key, b);
+  assert.strictEqual(behind[0].cost_usd, 50);
+  assert.match(behind[0].rule, /2 minutes after/);
+  store.close();
+});
+
+test('flag totals are confined to the range asked for', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const inRange = saveOne(store, { orderIds: ['w1', 'w2'], sessionDate: '2026-12-11',
+    closeTime: '2026-12-11 09:00:00' });
+  const outside = saveOne(store, { orderIds: ['w3', 'w4'], sessionDate: '2026-12-08',
+    closeTime: '2026-12-08 09:00:00' });
+  for (const [k, cost] of [[inRange, 10], [outside, 999]]) {
+    store.replaceFlags([k], [{ trade_key: k, flag: psychLib.EARLY_EXIT, rule_version: 2,
+      rule: 'x', measure: 1, cost_usd: cost }]);
+  }
+  const totals = store.flagTotals('2026-12-09', '2026-12-11', 2);
+  assert.strictEqual(totals.length, 1);
+  assert.strictEqual(totals[0].cost_usd, 10, 'the 12-08 trade is outside the range');
+  store.close();
+});
+
+test('the flags on each trade come back keyed by trade, for the spreadsheet column', () => {
+  const dir = tmpDir();
+  const store = new GymTradeStore(dir);
+  const key = saveOne(store, { orderIds: ['x1', 'x2'], sessionDate: '2026-12-11',
+    closeTime: '2026-12-11 09:00:00' });
+  store.replaceFlags([key], [
+    { trade_key: key, flag: psychLib.EARLY_EXIT, rule_version: 2, rule: 'a', measure: 1, cost_usd: 1 },
+    { trade_key: key, flag: psychLib.QUICK_REENTRY, rule_version: 2, rule: 'b', measure: 1, cost_usd: 2 },
+  ]);
+  const byTrade = store.flagsByTrade('2026-12-09', '2026-12-11', 2);
+  assert.deepStrictEqual(byTrade[key].sort(), [psychLib.EARLY_EXIT, psychLib.QUICK_REENTRY].sort());
+  assert.strictEqual(Object.keys(byTrade).length, 1, 'only trades that have flags appear');
+  store.close();
+});

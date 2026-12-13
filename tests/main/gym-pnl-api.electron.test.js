@@ -102,3 +102,41 @@ test('the window is told which trading day it is, by the 17:00 rule', () => {
   assert.strictEqual(api.today(), '2026-12-12', 'the day turns at 17:00, not midnight');
   store.close();
 });
+
+test('the window gets the habit rows already worded, for one range', () => {
+  const { store, api } = wired();
+  store.save({ trades: [trade('2026-12-11', 100, 5.9)] }, 'acct');
+  const key = store.all()[0].trade_key;
+  store.replaceFlags([key], [{ trade_key: key, flag: 'EARLY_EXIT',
+    rule_version: require(path.join(__dirname, '../../src/shared/gym-psych.js')).RULE_VERSION,
+    rule: 'you closed by hand, then price ran 12.5 more points your way', measure: 12.5,
+    cost_usd: 312.5 }]);
+
+  const h = api.habits('2026-12-11', '2026-12-11');
+  assert.strictEqual(h.rows.length, 1);
+  assert.strictEqual(h.rows[0].label, 'Closed early — price kept going your way');
+  assert.strictEqual(h.rows[0].costText, '$312.50');
+  assert.strictEqual(h.totalCost, 312.5);
+  assert.match(h.note, /Moved stops: not measured yet/);
+
+  const behind = api.habitTrades('EARLY_EXIT', '2026-12-11', '2026-12-11');
+  assert.strictEqual(behind.length, 1);
+  assert.strictEqual(behind[0].cost_usd, 312.5);
+  store.close();
+});
+
+test('a range with no flags gives no rows and still gives the note', () => {
+  const { store, api } = wired();
+  store.save({ trades: [trade('2026-12-11', 100, 5.9)] }, 'acct');
+  const h = api.habits('2026-12-11', '2026-12-11');
+  assert.deepStrictEqual(h.rows, []);
+  assert.strictEqual(h.totalCost, 0);
+  assert.match(h.note, /not measured yet/);
+  store.close();
+});
+
+test('with no record open the habits answer instead of throwing', () => {
+  const api = createPnlApi({ store: () => null, resets: () => [] });
+  assert.deepStrictEqual(api.habits('2026-12-09', '2026-12-11').rows, []);
+  assert.deepStrictEqual(api.habitTrades('EARLY_EXIT', '2026-12-09', '2026-12-11'), []);
+});

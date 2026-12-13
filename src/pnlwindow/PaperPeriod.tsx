@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import type { GymPeriodPnl, GymSegmentBalance } from '../shared/types';
+import type { GymPeriodPnl, GymSegmentBalance, GymHabits, GymHabitTrade } from '../shared/types';
 
 /**
  * GYM-PNL-VIEW — the paper account's money for any period.
@@ -61,6 +61,9 @@ export const PaperPeriod: React.FC = () => {
   const [balances, setBalances] = useState<GymSegmentBalance[]>([]);
   const [entry, setEntry] = useState('');
   const [note, setNote] = useState<string | null>(null);
+  const [habits, setHabits] = useState<GymHabits | null>(null);
+  const [openFlag, setOpenFlag] = useState<string | null>(null);
+  const [flagTrades, setFlagTrades] = useState<GymHabitTrade[]>([]);
   const [exported, setExported] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
@@ -75,6 +78,10 @@ export const PaperPeriod: React.FC = () => {
     if (!from || !to) return;
     setData(await window.pnlApi.getPeriodPnl(from, to));
     setBalances(await window.pnlApi.getSegmentBalances());
+    // GYM-FLAGS-VIEW: the habit totals for the same range, already worded in main.
+    setHabits(await window.pnlApi.getHabits(from, to));
+    setOpenFlag(null);
+    setFlagTrades([]);
   }, []);
 
   useEffect(() => {
@@ -111,6 +118,14 @@ export const PaperPeriod: React.FC = () => {
     const r = await window.pnlApi.exportPeriodXlsx(String(data.from), String(data.to));
     setExported(r.ok ? `Saved ${r.tradeRows} trades to ${r.filePath}` : `Not saved — ${r.error}`);
     setExporting(false);
+  };
+
+  /** Opens one habit row to the trades behind it, or closes it again. */
+  const toggleFlag = async (flag: string) => {
+    if (!data?.ok) return;
+    if (openFlag === flag) { setOpenFlag(null); setFlagTrades([]); return; }
+    setOpenFlag(flag);
+    setFlagTrades(await window.pnlApi.getHabitTrades(flag, String(data.from), String(data.to)));
   };
 
   if (!today) return <div className="period-empty">Reading the trading day…</div>;
@@ -221,6 +236,44 @@ export const PaperPeriod: React.FC = () => {
               {r.note ? ` · ${r.note}` : ''}
             </div>
           ))}
+        </section>
+      )}
+
+      {habits && (
+        <section className="habits">
+          <h3>Costly habits</h3>
+          {habits.rows.length === 0
+            ? <p className="habits-none">No costly habits flagged in this period</p>
+            : habits.rows.map(row => (
+              <div key={row.flag} className="habits-row">
+                <button className="habits-head" onClick={() => void toggleFlag(row.flag)}
+                        aria-expanded={openFlag === row.flag}>
+                  <span className="habits-caret">{openFlag === row.flag ? '▾' : '▸'}</span>
+                  <span className="habits-label">{row.label}</span>
+                  <span className="habits-count">{row.tradesText}</span>
+                  <span className="habits-cost">{row.costText}</span>
+                </button>
+                {openFlag === row.flag && (
+                  <table className="habits-trades">
+                    <thead><tr><th>Exit</th><th>Side</th><th className="r">Qty</th>
+                      <th className="r">Net</th><th className="r">Cost</th></tr></thead>
+                    <tbody>
+                      {flagTrades.map(t => (
+                        <tr key={t.trade_key}>
+                          <td>{String(t.exit_time ?? '').slice(0, 16)}</td>
+                          <td>{t.side}</td>
+                          <td className="r">{t.contracts}</td>
+                          <td className={`r ${Number(t.net_pnl) < 0 ? 'neg' : 'pos'}`}>
+                            {money(t.net_pnl)}</td>
+                          <td className="r">{money(t.cost_usd)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            ))}
+          <p className="habits-note">{habits.note}</p>
         </section>
       )}
 

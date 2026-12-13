@@ -1,6 +1,6 @@
 import type { OrderImportState, SessionDetail, SessionListItem, MergedPnlState,
               Correction, MissingFillSuggestion, GymSetup,
-              GymPeriodPnl, GymSegmentBalance } from '../shared/types';
+              GymPeriodPnl, GymSegmentBalance, GymHabits, GymHabitTrade } from '../shared/types';
 
 declare global {
   interface Window {
@@ -21,6 +21,8 @@ declare global {
       removeCorrection(id: string): Promise<void>;
       /** GYM-PNL-VIEW: the period report, and the opening balances behind its figures. */
       getTradingDay(): Promise<string | null>;
+      getHabits(from: string, to: string): Promise<GymHabits>;
+      getHabitTrades(flag: string, from: string, to: string): Promise<GymHabitTrade[]>;
       exportPeriodPdf(from: string, to: string): Promise<{ ok: boolean; filePath: string | null;
         folder: string; pages: number; tradeRows: number; tookMs: number; error: string | null }>;
       exportPeriodXlsx(from: string, to: string): Promise<{ ok: boolean; filePath: string | null;

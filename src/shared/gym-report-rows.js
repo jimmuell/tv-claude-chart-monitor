@@ -133,6 +133,9 @@ const TRADE_COLUMNS = [
   ['Minutes since open', (t) => num(t.minutes_since_open, '0')],
   ['Patterns before entry', (t) => text(Array.isArray(t.patterns) && t.patterns.length > 0
                                    ? t.patterns.join(', ') : null)],
+  // GYM-FLAGS-VIEW: the habits flagged on this trade, in the same words as the Habits sheet.
+  ['Habits flagged',     (t) => text(Array.isArray(t.habitLabels) && t.habitLabels.length > 0
+                                   ? t.habitLabels.join('; ') : null)],
 ];
 
 /** Sheet 3 — one row per trade, oldest first, with everything the record knows about it. */
@@ -144,11 +147,26 @@ function tradeRows(trades) {
   return rows;
 }
 
-/** The whole workbook: three sheets and the frozen header the writer needs. */
-function workbookOf(period, trades) {
+/**
+ * Sheet 4 — the costly habits for the period (GYM-FLAGS-VIEW). The rows come from
+ * `gym-habits.js`, the same module the screen and the PDF use, so the three cannot disagree.
+ */
+function habitSheetRows(habits) {
+  const rows = [[head('Habit'), head('Trades'), head('Total cost')]];
+  for (const r of (habits && habits.rows) || []) {
+    rows.push([text(r.label), num(r.trades, '0'), num(r.cost)]);
+  }
+  if (rows.length === 1) rows.push([text('No costly habits flagged in this period'), blank(), blank()]);
+  rows.push([blank(), blank(), blank()]);
+  rows.push([text((habits && habits.note) || ''), blank(), blank()]);
+  return rows;
+}
+
+/** The whole workbook: four sheets and the frozen header the writer needs. */
+function workbookOf(period, trades, habits) {
   return {
-    sheets: ['Summary', 'By day', 'Trades'],
-    data: [summaryRows(period), dayRows(period), tradeRows(trades)],
+    sheets: ['Summary', 'By day', 'Trades', 'Habits'],
+    data: [summaryRows(period), dayRows(period), tradeRows(trades), habitSheetRows(habits)],
     stickyRowsCount: 1,
   };
 }
@@ -169,5 +187,6 @@ function freeNameFor(from, to, taken) {
   return name;
 }
 
-module.exports = { summaryRows, dayRows, tradeRows, workbookOf, fileNameFor, freeNameFor,
+module.exports = { summaryRows, dayRows, tradeRows, habitSheetRows, workbookOf,
+                   fileNameFor, freeNameFor,
                    TRADE_COLUMNS, MONEY, POINTS };

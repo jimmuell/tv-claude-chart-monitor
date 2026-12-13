@@ -38,10 +38,11 @@ const period = () => pnl.periodPnl({ from: '2026-12-09', to: '2026-12-11',
 const val = (cell) => (cell === null || cell === undefined ? null
   : (typeof cell === 'object' ? cell.value ?? null : cell));
 
-test('the workbook has the three sheets, in the order a reader wants them', () => {
-  const wb = rep.workbookOf(period(), THREE);
-  assert.deepStrictEqual(wb.sheets, ['Summary', 'By day', 'Trades']);
-  assert.strictEqual(wb.data.length, 3);
+test('the workbook has the four sheets, in the order a reader wants them', () => {
+  // GYM-FLAGS-VIEW added Habits as the fourth; the first three keep their order.
+  const wb = rep.workbookOf(period(), THREE, { rows: [], totalCost: 0, note: '' });
+  assert.deepStrictEqual(wb.sheets, ['Summary', 'By day', 'Trades', 'Habits']);
+  assert.strictEqual(wb.data.length, 4);
 });
 
 test('By day has one row per trading day plus a header', () => {

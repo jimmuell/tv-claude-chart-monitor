@@ -25,6 +25,13 @@ const reportHtml = sharedModule('gym-report-html.js') as {
 const stamps = sharedModule('gym-candles.js') as {
   epochToChicagoStamp: (ms: unknown) => string | null;
 };
+// GYM-FLAGS-VIEW: the same worded rows the screen and the spreadsheet use.
+const gymHabits = sharedModule('gym-habits.js') as {
+  habitRows: (totals: unknown[]) => Array<Record<string, unknown>>;
+  totalCost: (rows: unknown[]) => number;
+  NOT_MEASURED_NOTE: string;
+};
+const gymPsych = sharedModule('gym-psych.js') as { RULE_VERSION: number };
 
 export interface PdfResult {
   ok: boolean;
@@ -112,7 +119,11 @@ export async function buildPeriodPdf(deps: PdfDeps, from: unknown, to: unknown):
 
     const trades = tradesInRange(store, String(period.from), String(period.to));
     const generatedAt = stamps.epochToChicagoStamp((deps.now ?? Date.now)()) ?? '';
-    const html = reportHtml.periodReportHtml(period, trades, { generatedAt });
+    const totals = store.flagTotals(String(period.from), String(period.to), gymPsych.RULE_VERSION);
+    const habitRows = gymHabits.habitRows(totals);
+    const habits = { rows: habitRows, totalCost: gymHabits.totalCost(habitRows),
+                     note: gymHabits.NOT_MEASURED_NOTE };
+    const html = reportHtml.periodReportHtml(period, trades, { generatedAt, habits });
     const bytes = await printHtml(html,
       `TradingGYM · ${period.from} to ${period.to} · generated ${generatedAt} CT`);
 

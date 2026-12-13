@@ -12,6 +12,14 @@ import { sharedModule } from './shared-require';
 const gymPnl = sharedModule('gym-pnl.js') as {
   periodPnl: (input: unknown) => Record<string, unknown>;
 };
+// GYM-FLAGS-VIEW: one module words the habit rows for the screen, the spreadsheet and the
+// PDF alike, so the three cannot disagree about the same period.
+const gymHabits = sharedModule('gym-habits.js') as {
+  habitRows: (totals: unknown[]) => Array<Record<string, unknown>>;
+  totalCost: (rows: unknown[]) => number;
+  NOT_MEASURED_NOTE: string;
+};
+const gymPsych = sharedModule('gym-psych.js') as { RULE_VERSION: number };
 // The 17:00 rule and the epoch -> Chicago conversion, both imported rather than restated:
 // the window must never work out for itself which trading day it is.
 const stamps = sharedModule('gym-candles.js') as {
@@ -32,6 +40,8 @@ export interface PnlApiDeps {
 
 export interface PnlApi {
   today(): string | null;
+  habits(from: unknown, to: unknown): Record<string, unknown>;
+  habitTrades(flag: string, from: unknown, to: unknown): Array<Record<string, unknown>>;
   period(from: unknown, to: unknown): Record<string, unknown>;
   balances(): Array<Record<string, unknown>>;
   setBalance(segment: unknown, amount: unknown): { ok: boolean; reason: string | null };
@@ -45,6 +55,26 @@ export function createPnlApi(deps: PnlApiDeps): PnlApi {
     today(): string | null {
       const stamp = stamps.epochToChicagoStamp((deps.now ?? Date.now)());
       return stamp === null ? null : sessions.sessionDateFor(stamp);
+    },
+
+    /**
+     * The costly-habit totals for a range, already worded. Only the current rule version is
+     * counted — see flagTotals() for why that matters while a recompute is running.
+     */
+    habits(from: unknown, to: unknown): Record<string, unknown> {
+      const s = deps.store();
+      if (!s) return { rows: [], totalCost: 0, note: gymHabits.NOT_MEASURED_NOTE };
+      const totals = s.flagTotals(String(from), String(to), gymPsych.RULE_VERSION);
+      const rows = gymHabits.habitRows(totals);
+      return { rows, totalCost: gymHabits.totalCost(rows), note: gymHabits.NOT_MEASURED_NOTE };
+    },
+
+    /** The trades behind one habit row — what a click on it opens. */
+    habitTrades(flag: string, from: unknown, to: unknown): Array<Record<string, unknown>> {
+      const s = deps.store();
+      if (!s) return [];
+      return s.flagTrades(String(flag), String(from), String(to), gymPsych.RULE_VERSION) as
+        unknown as Array<Record<string, unknown>>;
     },
 
     /** Every figure for one range of trading days — the whole report in a single read. */

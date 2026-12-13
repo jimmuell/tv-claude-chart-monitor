@@ -846,18 +846,59 @@ export class GymTradeStore {
       .all(tradeKey) as GymTradeFlagRow[];
   }
 
-  /** How many of each habit, and what each one cost in total, over a range of trading days. */
-  flagTotals(from?: string, to?: string): Array<{ flag: string; trades: number; cost_usd: number }> {
-    const where = from && to
-      ? 'JOIN gym_trades t ON t.trade_key = f.trade_key '
-        + 'WHERE t.session_date >= ? AND t.session_date <= ?'
-      : '';
-    const args = from && to ? [from, to] : [];
+  /**
+   * How many of each habit, and what each cost, over a range of trading days.
+   *
+   * `ruleVersion` matters more than it looks. The flags are rewritten one trade per tick
+   * after a rule changes, so for a few minutes the table holds rows from both versions —
+   * and without this filter a screen would show the old flag name beside the new one.
+   * Filtering means the totals only ever describe one set of rules.
+   */
+  flagTotals(from?: string, to?: string, ruleVersion?: number):
+      Array<{ flag: string; trades: number; cost_usd: number }> {
+    const clauses: string[] = [];
+    const args: Array<string | number> = [];
+    const join = from && to ? 'JOIN gym_trades t ON t.trade_key = f.trade_key ' : '';
+    if (from && to) { clauses.push('t.session_date >= ?', 't.session_date <= ?'); args.push(from, to); }
+    if (typeof ruleVersion === 'number') { clauses.push('f.rule_version = ?'); args.push(ruleVersion); }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     return this.db.prepare(`
       SELECT f.flag, COUNT(*) AS trades, ROUND(SUM(f.cost_usd), 2) AS cost_usd
-      FROM gym_trade_flags f ${where}
+      FROM gym_trade_flags f ${join}${where}
       GROUP BY f.flag ORDER BY cost_usd DESC
     `).all(...args) as Array<{ flag: string; trades: number; cost_usd: number }>;
+  }
+
+  /** The trades behind one habit in a range — what a click on the row opens. */
+  flagTrades(flag: string, from?: string, to?: string, ruleVersion?: number):
+      Array<{ trade_key: string; exit_time: string | null; side: string | null;
+              contracts: number; net_pnl: number | null; cost_usd: number; rule: string | null }> {
+    const clauses = ['f.flag = ?'];
+    const args: Array<string | number> = [flag];
+    if (from && to) { clauses.push('t.session_date >= ?', 't.session_date <= ?'); args.push(from, to); }
+    if (typeof ruleVersion === 'number') { clauses.push('f.rule_version = ?'); args.push(ruleVersion); }
+    return this.db.prepare(`
+      SELECT f.trade_key, t.exit_time, t.side, t.contracts, t.net_pnl, f.cost_usd, f.rule
+      FROM gym_trade_flags f JOIN gym_trades t ON t.trade_key = f.trade_key
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY f.cost_usd DESC, t.exit_time DESC
+    `).all(...args) as Array<{ trade_key: string; exit_time: string | null; side: string | null;
+      contracts: number; net_pnl: number | null; cost_usd: number; rule: string | null }>;
+  }
+
+  /** Every flag on the trades in a range, keyed by trade — for the spreadsheet's column. */
+  flagsByTrade(from: string, to: string, ruleVersion?: number): Record<string, string[]> {
+    const clauses = ['t.session_date >= ?', 't.session_date <= ?'];
+    const args: Array<string | number> = [from, to];
+    if (typeof ruleVersion === 'number') { clauses.push('f.rule_version = ?'); args.push(ruleVersion); }
+    const rows = this.db.prepare(`
+      SELECT f.trade_key, f.flag FROM gym_trade_flags f
+      JOIN gym_trades t ON t.trade_key = f.trade_key
+      WHERE ${clauses.join(' AND ')} ORDER BY f.flag
+    `).all(...args) as Array<{ trade_key: string; flag: string }>;
+    const out: Record<string, string[]> = {};
+    for (const r of rows) (out[r.trade_key] ??= []).push(r.flag);
+    return out;
   }
 
   /** The setups Jim can pick from right now — retired ones are left out. */
