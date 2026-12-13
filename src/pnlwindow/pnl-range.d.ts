@@ -30,5 +30,12 @@ declare module '*/pnl-range.mjs' {
     dayCount: number;
   };
   export function rangeWindowLabel(range: { dates: string[] }, mode: string): string;
+  export const OWN_RANGE_TABS: string[];
+  export const RANGE_STORAGE_PREFIX: string;
+  export function showsWindowRange(tab: string): boolean;
+  export function readTabRange(storage: Storage | null, tab: string,
+    fallback: { key: string; from: string; to: string }): { key: string; from: string; to: string };
+  export function writeTabRange(storage: Storage | null, tab: string,
+    value: { key: string; from: string; to: string }): void;
   export function rangeLabel(range: { from: string | null; to: string | null; dates: string[] }): string;
 }

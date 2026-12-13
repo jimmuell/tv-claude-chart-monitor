@@ -348,3 +348,60 @@ test('calendar mode carries a warning that it is not the statement', () => {
   assert.match(r.CALENDAR_NOTE, /won't match AMP/);
   assert.deepStrictEqual(r.DAY_MODES.map(m => m.key), ['trading', 'calendar']);
 });
+
+// ── GYM-PNL-TIDY: one set of date buttons ────────────────────────────────
+//
+// Jim, 13 Dec: the Paper period tab carries its own date buttons, so with the window's
+// own picker above it the screen asked the same question twice and the two answers did
+// not have to agree. The tab's picker is the only one while that tab is open.
+
+test('the window hides its own range picker only on a tab that has one', () => {
+  assert.strictEqual(r.showsWindowRange('paper'), false);
+  for (const tab of ['summary', 'trades', 'fills', 'days']) {
+    assert.strictEqual(r.showsWindowRange(tab), true, `${tab} keeps the window picker`);
+  }
+  // An unknown tab keeps the picker: hiding it is the exception, never the default.
+  assert.strictEqual(r.showsWindowRange('something-new'), true);
+  assert.strictEqual(r.showsWindowRange(undefined), true);
+  assert.deepStrictEqual(r.OWN_RANGE_TABS, ['paper']);
+});
+
+/** A localStorage stand-in, including one that refuses, like a private window. */
+function fakeStore(broken) {
+  const map = new Map();
+  return {
+    getItem: (k) => { if (broken) throw new Error('denied'); return map.has(k) ? map.get(k) : null; },
+    setItem: (k, v) => { if (broken) throw new Error('denied'); map.set(k, String(v)); },
+  };
+}
+
+test('each tab keeps its own range across a tab switch', () => {
+  const store = fakeStore();
+  r.writeTabRange(store, 'paper', { key: 'week', from: '2026-12-07', to: '2026-12-11' });
+  r.writeTabRange(store, 'summary', { key: 'month', from: '', to: '' });
+  // Leaving the tab and coming back finds the tab's own choice, not the other tab's.
+  assert.deepStrictEqual(r.readTabRange(store, 'paper', { key: 'today', from: '', to: '' }),
+    { key: 'week', from: '2026-12-07', to: '2026-12-11' });
+  assert.deepStrictEqual(r.readTabRange(store, 'summary', { key: 'today', from: '', to: '' }),
+    { key: 'month', from: '', to: '' });
+});
+
+test('an unremembered or unreadable range falls back, it never invents days', () => {
+  const fallback = { key: 'today', from: '', to: '' };
+  assert.deepStrictEqual(r.readTabRange(fakeStore(), 'paper', fallback), fallback);
+  assert.deepStrictEqual(r.readTabRange(fakeStore(true), 'paper', fallback), fallback);
+  assert.deepStrictEqual(r.readTabRange(null, 'paper', fallback), fallback);
+  // A store that refuses to write is not an error; the choice just lasts this opening.
+  assert.doesNotThrow(() => r.writeTabRange(fakeStore(true), 'paper', fallback));
+  assert.doesNotThrow(() => r.writeTabRange(null, 'paper', fallback));
+});
+
+test('a corrupt remembered range is ignored rather than half-used', () => {
+  const store = fakeStore();
+  store.setItem(r.RANGE_STORAGE_PREFIX + 'paper', '{not json');
+  const fallback = { key: 'today', from: '', to: '' };
+  assert.deepStrictEqual(r.readTabRange(store, 'paper', fallback), fallback);
+  // A range with a missing key is just as unusable as unparsable text.
+  store.setItem(r.RANGE_STORAGE_PREFIX + 'paper', JSON.stringify({ from: '2026-12-01' }));
+  assert.deepStrictEqual(r.readTabRange(store, 'paper', fallback), fallback);
+});

@@ -299,3 +299,46 @@ export function rangeWindowLabel(range, mode) {
   const end   = many ? `${weekday(to)} ${monthDay(to)}` : weekday(to);
   return `${start} 5:00 PM – ${end} 4:00 PM CT`;
 }
+
+// ── One set of date buttons, not two (GYM-PNL-TIDY) ──────────────────────
+//
+// Jim (2026-12-13): the Paper period tab brings its own date buttons, and with the
+// window's picker still above it the screen asked "which days?" twice. Two pickers that
+// do not have to agree is not a cosmetic problem — the caption at the top could describe
+// a range the table below was not showing. So a tab that owns a range hides the
+// window's, and each tab remembers its own choice while the window is open.
+
+/** Tabs that carry their own date range; the window's picker would be a second one. */
+export const OWN_RANGE_TABS = ['paper'];
+
+/** Where each tab's range is remembered between openings. */
+export const RANGE_STORAGE_PREFIX = 'tvcm.range.';
+
+/** Whether the window's own period buttons and range caption belong on this tab. */
+export function showsWindowRange(tab) {
+  return !OWN_RANGE_TABS.includes(String(tab));
+}
+
+/**
+ * A tab's remembered range, or the caller's fallback. Anything unparsable or missing its
+ * period key falls back whole — a half-read range would show days nobody picked.
+ */
+export function readTabRange(storage, tab, fallback) {
+  try {
+    const raw = storage && storage.getItem(RANGE_STORAGE_PREFIX + tab);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed.key === 'string' && parsed.key) {
+      return { key: parsed.key, from: String(parsed.from || ''), to: String(parsed.to || '') };
+    }
+  } catch { /* private window, or a corrupt entry — fall back */ }
+  return fallback;
+}
+
+/** Remembers a tab's range; a storage that refuses to write is not an error. */
+export function writeTabRange(storage, tab, value) {
+  try {
+    storage.setItem(RANGE_STORAGE_PREFIX + tab, JSON.stringify({
+      key: value.key, from: value.from || '', to: value.to || '',
+    }));
+  } catch { /* private window — the choice simply lasts this opening */ }
+}

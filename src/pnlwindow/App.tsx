@@ -635,7 +635,10 @@ export function App() {
         <div className="title">
           Order History &amp; P&amp;L
           {paper && <span className="paper-chip" title="Paper account — not real money">PAPER</span>}
-          <span className="session-chip">{isRange ? range.rangeLabel(activeRange) : (selected || today)}</span>
+          {/* The same rule as the picker below: on a tab that chooses its own days, the
+              window's range in the title would name a different period from the table. */}
+          {range.showsWindowRange(tab) &&
+            <span className="session-chip">{isRange ? range.rangeLabel(activeRange) : (selected || today)}</span>}
         </div>
         <div className="head-right">
           {merged?.warn && merged.errorMessage &&
@@ -666,42 +669,47 @@ export function App() {
                            onDismiss={() => setDismissed(true)} />
       )}
 
-      <nav className="periods">
-        {range.PERIODS.map(p => (
-          <button key={p.key}
-                  className={`period${!isRangeTicked && period === p.key ? ' active' : ''}`}
-                  onClick={() => choosePeriod(p.key)}>{p.label}</button>
-        ))}
-        {period === 'custom' && !isRangeTicked && (
-          <span className="custom-dates">
-            <label>From <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)} /></label>
-            <label>To <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)} /></label>
-          </span>
-        )}
-        {isRangeTicked && (
-          <span className="custom-dates">
-            {ticked.size} days ticked in Past days
-            <button className="btn-link" onClick={() => setTicked(new Set())}>Clear</button>
-          </span>
-        )}
-        <span className="daymode">
-          {range.DAY_MODES.map(m => (
-            <button key={m.key}
-                    className={`period${dayMode === m.key ? ' active' : ''}`}
-                    onClick={() => chooseDayMode(m.key)}
-                    title={m.key === 'trading'
-                      ? "AMP's trading day: 17:00–17:00 CT, named for the day it ends"
-                      : 'Midnight to midnight CT — for display only'}>{m.label}</button>
+      {/* GYM-PNL-TIDY: the Paper period tab carries its own date buttons, so the window's
+          picker and its range caption stand down while that tab is open — one set of
+          buttons, never two that could describe different days. */}
+      {range.showsWindowRange(tab) && (<>
+        <nav className="periods">
+          {range.PERIODS.map(p => (
+            <button key={p.key}
+                    className={`period${!isRangeTicked && period === p.key ? ' active' : ''}`}
+                    onClick={() => choosePeriod(p.key)}>{p.label}</button>
           ))}
-        </span>
-      </nav>
+          {period === 'custom' && !isRangeTicked && (
+            <span className="custom-dates">
+              <label>From <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)} /></label>
+              <label>To <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)} /></label>
+            </span>
+          )}
+          {isRangeTicked && (
+            <span className="custom-dates">
+              {ticked.size} days ticked in Past days
+              <button className="btn-link" onClick={() => setTicked(new Set())}>Clear</button>
+            </span>
+          )}
+          <span className="daymode">
+            {range.DAY_MODES.map(m => (
+              <button key={m.key}
+                      className={`period${dayMode === m.key ? ' active' : ''}`}
+                      onClick={() => chooseDayMode(m.key)}
+                      title={m.key === 'trading'
+                        ? "AMP's trading day: 17:00–17:00 CT, named for the day it ends"
+                        : 'Midnight to midnight CT — for display only'}>{m.label}</button>
+            ))}
+          </span>
+        </nav>
 
-      {windowText && (
-        <div className="window-note">
-          <span>{shownLabel} = {windowText}</span>
-          {calendarMode && <span className="calendar-warn">{range.CALENDAR_NOTE}</span>}
-        </div>
-      )}
+        {windowText && (
+          <div className="window-note">
+            <span>{shownLabel} = {windowText}</span>
+            {calendarMode && <span className="calendar-warn">{range.CALENDAR_NOTE}</span>}
+          </div>
+        )}
+      </>)}
 
       <nav className="tabs">
         {TABS.map(t => (

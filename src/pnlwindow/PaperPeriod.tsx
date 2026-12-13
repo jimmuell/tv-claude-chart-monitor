@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { GymPeriodPnl, GymSegmentBalance, GymHabits, GymHabitTrade } from '../shared/types';
 
+// GYM-PNL-TIDY: this tab is now the only place the paper period's days are chosen, so its
+// choice has to outlive a trip to another tab — which unmounts this component.
+import * as range from '../shared/pnl-range.mjs';
+
 /**
  * GYM-PNL-VIEW — the paper account's money for any period.
  *
@@ -45,6 +49,11 @@ function weekStart(date: string): string {
   return shiftDay(date, -((dow + 6) % 7));
 }
 
+/** Where the tab's own range is kept; absent in a private window, which is not an error. */
+function rangeStore(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
 /** The from/to a named range means, given which trading day it is now. */
 function rangeFor(key: RangeKey, today: string, custom: { from: string; to: string }) {
   if (key === 'today')  return { from: today, to: today };
@@ -54,9 +63,12 @@ function rangeFor(key: RangeKey, today: string, custom: { from: string; to: stri
 }
 
 export const PaperPeriod: React.FC = () => {
+  // The remembered choice is read once, before anything is fetched, so a tab switch comes
+  // back to the same days rather than snapping to Today.
+  const remembered = range.readTabRange(rangeStore(), 'paper', { key: 'today', from: '', to: '' });
   const [today, setToday] = useState<string | null>(null);
-  const [key, setKey] = useState<RangeKey>('today');
-  const [custom, setCustom] = useState({ from: '', to: '' });
+  const [key, setKey] = useState<RangeKey>(remembered.key as RangeKey);
+  const [custom, setCustom] = useState({ from: remembered.from, to: remembered.to });
   const [data, setData] = useState<GymPeriodPnl | null>(null);
   const [balances, setBalances] = useState<GymSegmentBalance[]>([]);
   const [entry, setEntry] = useState('');
@@ -70,9 +82,17 @@ export const PaperPeriod: React.FC = () => {
   useEffect(() => {
     void window.pnlApi.getTradingDay().then((d) => {
       setToday(d);
-      if (d) setCustom({ from: shiftDay(d, -6), to: d });
+      // Only seed the custom dates when nothing was remembered — otherwise the week-ago
+      // default would quietly overwrite the dates Jim actually typed.
+      if (d && !(remembered.from && remembered.to)) setCustom({ from: shiftDay(d, -6), to: d });
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** Keeps this tab's choice for the next time it is opened. */
+  useEffect(() => {
+    range.writeTabRange(rangeStore(), 'paper', { key, from: custom.from, to: custom.to });
+  }, [key, custom]);
 
   const load = useCallback(async (from: string, to: string) => {
     if (!from || !to) return;
