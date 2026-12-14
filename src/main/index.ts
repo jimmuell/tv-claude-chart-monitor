@@ -166,6 +166,15 @@ const pnlApi = createPnlApi({
 const gymTradesLib = sharedModule('gym-trades.js') as {
   orderFieldsFromJournal: (journal: unknown) => Record<string, unknown>;
 };
+// GYM-SIGNAL-STORE: reading the AYN indicator's labels, and comparing one reading with
+// what is already on record. The route itself is the page expression in that module.
+const gymSignal = sharedModule('gym-signal.js') as {
+  READ_EXPR: string;
+  compare: (input: { reading: unknown; stored: unknown[]; seenAt: number }) =>
+    { ok: boolean; failure: string | null; symbol?: string | null; resolution?: string | null;
+      inserts: Array<Record<string, unknown>>; changes: Array<Record<string, unknown>>;
+      refused: Array<{ reason: string }>; seen: number[]; vanished: number[]; seenAt?: number };
+};
 // GYM-CANDLE-SNAP: which bars belong to a trade, and when they exist yet.
 const gymCandles = sharedModule('gym-candles.js') as {
   BARS_BEFORE: number; BARS_AFTER: number;
@@ -1262,6 +1271,62 @@ function sessionDetail(sessionDate: string): import('../shared/types').SessionDe
  * (GYM-TRADE-STORE). Safe to call as often as we like: a trade already on record is
  * skipped by its key, so this is "make sure these are stored", not "store these".
  */
+/**
+ * What the AYN watch has seen, for a status line the panel can show later. A read that
+ * failed is remembered as a failure — "we cannot see the indicator" is not "no signals".
+ */
+let aynWatch: { lastOkAt: number | null; lastError: string | null; failures: number;
+                refused: number; recorded: number; changes: number } = {
+  lastOkAt: null, lastError: null, failures: 0, refused: 0, recorded: 0, changes: 0,
+};
+
+export function aynWatchStatus(): typeof aynWatch { return { ...aynWatch }; }
+
+/**
+ * One reading of the AYN indicator's labels, compared with the record and written down.
+ *
+ * Read-only on TradingView's side: the page expression only reads the study's own graphics.
+ */
+async function pollAynSignals(): Promise<void> {
+  if (!gymTrades) return;
+  let reading: unknown = null;
+  try {
+    const raw = (await evalPage(gymSignal.READ_EXPR)) as string;
+    reading = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (err) {
+    // CDP not connected, or the page threw: no reading. Nothing is written.
+    aynWatch = { ...aynWatch, failures: aynWatch.failures + 1,
+                 lastError: err instanceof Error ? err.message : String(err) };
+    return;
+  }
+  const r = reading as { ok?: boolean; symbol?: string | null; resolution?: string | null };
+  const stored = r && r.ok === true && r.symbol
+    ? gymTrades.signalsFor(String(r.symbol), String(r.resolution ?? ''))
+    : [];
+  const out = gymSignal.compare({ reading, stored, seenAt: Math.floor(Date.now() / 1000) });
+  if (!out.ok) {
+    aynWatch = { ...aynWatch, failures: aynWatch.failures + 1, lastError: out.failure };
+    return;
+  }
+  const counts = gymTrades.recordSignalReading(out as never);
+  aynWatch = {
+    lastOkAt: Date.now(), lastError: null, failures: aynWatch.failures,
+    refused: aynWatch.refused + out.refused.length,
+    recorded: aynWatch.recorded + counts.inserted,
+    changes: aynWatch.changes + counts.changed,
+  };
+  for (const bad of out.refused) console.warn(`[ayn-watch] label refused — ${bad.reason}`);
+  for (const c of out.changes) {
+    console.log(`[ayn-watch] ${c.kind} on bar ${c.bar_time}: ${c.old ?? '—'} -> ${c.new ?? '—'}`);
+  }
+  if (counts.inserted > 0) {
+    for (const row of out.inserts) {
+      console.log(`[ayn-watch] recorded ${row.side}@${row.price} on bar ${row.bar_time}` +
+                  `${row.bar_closed_at_first_seen ? '' : ' (bar still forming)'}`);
+    }
+  }
+}
+
 function recordClosedPaperTrades(): void {
   if (!gymTrades || !paperJournal) return;
   try {
@@ -2391,6 +2456,11 @@ app.on('ready', () => {
       mainWindow?.webContents.send(IPC.CHART_CHANGED, change);
     },
   });
+
+  // GYM-SIGNAL-STORE: write down every AYN Buy/Sell label the first moment it appears, and
+  // log anything that later disagrees with what was written. 20 s is well inside a 1-minute
+  // bar, so a label that only exists while a bar forms is still caught.
+  setInterval(() => { void pollAynSignals(); }, 20_000);
 
   setInterval(async () => {
     try {

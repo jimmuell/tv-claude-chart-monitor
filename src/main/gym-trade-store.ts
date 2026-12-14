@@ -301,6 +301,80 @@ const CREATE_GYM_TRADE_CRITIQUE = `
   );
 `;
 
+/**
+ * The AYN indicator's Buy/Sell labels, as they were the first moment TVCM saw them
+ * (GYM-SIGNAL-STORE).
+ *
+ * Keyed by symbol + timeframe + bar time, because that is what identifies a signal; the
+ * label's own id is stored but is NOT the key — the script re-creates labels and the id
+ * changes while the signal does not. `first_seen_at` is written once and never updated:
+ * the gap between what the chart said then and what it says now is the whole experiment.
+ */
+const CREATE_GYM_SIGNAL = `
+  CREATE TABLE IF NOT EXISTS gym_signal (
+    symbol                   TEXT    NOT NULL,
+    resolution               TEXT    NOT NULL,
+    bar_time                 INTEGER NOT NULL,
+    side                     TEXT    NOT NULL,
+    price                    REAL    NOT NULL,
+    label_id                 INTEGER,
+    first_seen_at            INTEGER NOT NULL,
+    last_seen_at             INTEGER NOT NULL,
+    bar_closed_at_first_seen INTEGER NOT NULL DEFAULT 0,
+    status                   TEXT    NOT NULL DEFAULT 'live',
+    PRIMARY KEY (symbol, resolution, bar_time)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gym_signal_seen ON gym_signal(first_seen_at);
+`;
+
+/**
+ * Every time a stored label later disagreed with the chart — the repaint log.
+ *
+ * Append only. A row here is evidence, so nothing in it is ever corrected: the kinds are
+ * VANISHED, REAPPEARED, SIDE_CHANGED, PRICE_CHANGED and LATE_OLDER_BAR (a label that
+ * appeared on a bar older than the newest one already recorded).
+ */
+const CREATE_GYM_SIGNAL_CHANGE = `
+  CREATE TABLE IF NOT EXISTS gym_signal_change (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol     TEXT    NOT NULL,
+    resolution TEXT    NOT NULL,
+    bar_time   INTEGER NOT NULL,
+    seen_at    INTEGER NOT NULL,
+    kind       TEXT    NOT NULL,
+    old        TEXT,
+    new        TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_gym_signal_change_bar
+    ON gym_signal_change(symbol, resolution, bar_time);
+`;
+
+/** One recorded signal. */
+export interface GymSignalRow {
+  symbol: string;
+  resolution: string;
+  bar_time: number;
+  side: string;
+  price: number;
+  label_id: number | null;
+  first_seen_at: number;
+  last_seen_at: number;
+  bar_closed_at_first_seen: number;
+  status: string;
+}
+
+/** One logged disagreement between the record and a later reading. */
+export interface GymSignalChangeRow {
+  id: number;
+  symbol: string;
+  resolution: string;
+  bar_time: number;
+  seen_at: number;
+  kind: string;
+  old: string | null;
+  new: string | null;
+}
+
 /** One stored critique. */
 export interface GymTradeCritiqueRow {
   trade_key: string;
@@ -392,6 +466,8 @@ export class GymTradeStore {
     this.db.exec(CREATE_GYM_TRADE_FLAGS);
     this.db.exec(CREATE_GYM_TRADE_SETUP);
     this.db.exec(CREATE_GYM_TRADE_CRITIQUE);
+    this.db.exec(CREATE_GYM_SIGNAL);
+    this.db.exec(CREATE_GYM_SIGNAL_CHANGE);
     this.addLaterColumns();
     this.seedSetups();
     this.seedOpeningBalance();
@@ -1190,6 +1266,114 @@ export class GymTradeStore {
       FROM gym_trade_context
     `).get() as { rows: number; withAi: number; withPatterns: number;
                   lookedFoundNone: number; neverLooked: number };
+  }
+
+  // ── The AYN signal watch (GYM-SIGNAL-STORE) ──────────────────────────
+
+  /** Every signal on record for one chart, oldest bar first. */
+  signalsFor(symbol: string, resolution: string): GymSignalRow[] {
+    return this.db.prepare(
+      'SELECT * FROM gym_signal WHERE symbol=? AND resolution=? ORDER BY bar_time')
+      .all(symbol, String(resolution)) as GymSignalRow[];
+  }
+
+  /** The whole record, newest bar first — what the report and the next task will read. */
+  allSignals(limit = 500): GymSignalRow[] {
+    return this.db.prepare('SELECT * FROM gym_signal ORDER BY bar_time DESC LIMIT ?')
+      .all(limit) as GymSignalRow[];
+  }
+
+  /** The repaint log, newest first. */
+  signalChanges(limit = 200): GymSignalChangeRow[] {
+    return this.db.prepare('SELECT * FROM gym_signal_change ORDER BY id DESC LIMIT ?')
+      .all(limit) as GymSignalChangeRow[];
+  }
+
+  /**
+   * Writes one comparison: new signals, the changes it found, and a touch of last_seen_at
+   * for everything the reading carried.
+   *
+   * `first_seen_at` is only ever written by the INSERT — `ON CONFLICT DO NOTHING` means a
+   * signal already on record keeps the moment TVCM first saw it, whatever the chart says
+   * now. One transaction, so a reading is recorded whole or not at all.
+   */
+  recordSignalReading(result: {
+    ok?: boolean;
+    symbol?: string | null;
+    resolution?: string | null;
+    inserts?: Array<Record<string, unknown>>;
+    changes?: Array<Record<string, unknown>>;
+    seen?: number[];
+    vanished?: number[];
+    /** When the reading was taken; last_seen_at is stamped with it. */
+    seenAt?: number;
+  }): { inserted: number; changed: number; touched: number; vanished: number } {
+    const counts = { inserted: 0, changed: 0, touched: 0, vanished: 0 };
+    if (!result || result.ok !== true) return counts;   // no reading: write nothing
+    const symbol = String(result.symbol ?? '');
+    const resolution = String(result.resolution ?? '');
+    if (!symbol || !resolution) return counts;
+
+    const insert = this.db.prepare(`
+      INSERT INTO gym_signal (symbol, resolution, bar_time, side, price, label_id,
+                              first_seen_at, last_seen_at, bar_closed_at_first_seen, status)
+      VALUES (@symbol, @resolution, @bar_time, @side, @price, @label_id,
+              @first_seen_at, @last_seen_at, @bar_closed_at_first_seen, 'live')
+      ON CONFLICT (symbol, resolution, bar_time) DO NOTHING
+    `);
+    const logChange = this.db.prepare(`
+      INSERT INTO gym_signal_change (symbol, resolution, bar_time, seen_at, kind, old, new)
+      VALUES (@symbol, @resolution, @bar_time, @seen_at, @kind, @old, @new)
+    `);
+    const touch = this.db.prepare(
+      "UPDATE gym_signal SET last_seen_at=?, status='live' WHERE symbol=? AND resolution=? AND bar_time=?");
+    const markGone = this.db.prepare(
+      "UPDATE gym_signal SET status='vanished' WHERE symbol=? AND resolution=? AND bar_time=?");
+
+    this.db.transaction(() => {
+      for (const row of result.inserts ?? []) {
+        counts.inserted += insert.run({
+          symbol, resolution,
+          bar_time: Number(row.bar_time),
+          side: String(row.side),
+          price: Number(row.price),
+          label_id: row.label_id === null || row.label_id === undefined ? null : Number(row.label_id),
+          first_seen_at: Number(row.first_seen_at),
+          last_seen_at: Number(row.last_seen_at ?? row.first_seen_at),
+          bar_closed_at_first_seen: Number(row.bar_closed_at_first_seen ?? 0),
+        }).changes;
+      }
+      for (const c of result.changes ?? []) {
+        logChange.run({
+          symbol, resolution,
+          bar_time: Number(c.bar_time),
+          seen_at: Number(c.seen_at),
+          kind: String(c.kind),
+          old: c.old === null || c.old === undefined ? null : String(c.old),
+          new: c.new === null || c.new === undefined ? null : String(c.new),
+        });
+        counts.changed += 1;
+      }
+      for (const barTime of result.seen ?? []) {
+        counts.touched += touch.run(Number(result.seenAt) || this.now(),
+                                    symbol, resolution, Number(barTime)).changes;
+      }
+      for (const barTime of result.vanished ?? []) {
+        counts.vanished += markGone.run(symbol, resolution, Number(barTime)).changes;
+      }
+    })();
+    return counts;
+  }
+
+  /** What the watch has collected so far, for the report and a later panel line. */
+  signalCounts(): { signals: number; live: number; vanished: number; changes: number } {
+    const s = this.db.prepare(`
+      SELECT COUNT(*) AS signals,
+             SUM(CASE WHEN status='live' THEN 1 ELSE 0 END) AS live,
+             SUM(CASE WHEN status='vanished' THEN 1 ELSE 0 END) AS vanished
+      FROM gym_signal`).get() as { signals: number; live: number | null; vanished: number | null };
+    const c = this.db.prepare('SELECT COUNT(*) AS n FROM gym_signal_change').get() as { n: number };
+    return { signals: s.signals, live: s.live ?? 0, vanished: s.vanished ?? 0, changes: c.n };
   }
 
   /** Closes the handle. Tests use it; the app holds one open for its lifetime. */

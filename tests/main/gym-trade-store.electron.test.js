@@ -1516,3 +1516,94 @@ test('the flags on each trade come back keyed by trade, for the spreadsheet colu
   assert.strictEqual(Object.keys(byTrade).length, 1, 'only trades that have flags appear');
   store.close();
 });
+
+// ── GYM-SIGNAL-STORE: the AYN watch's two tables ─────────────────────
+//
+// The store is the record, not the chart. first_seen_at is written once and never again,
+// because the gap between what the indicator said then and what it says now IS the result.
+
+const gymSignal = require(path.join(__dirname, '../../src/shared/gym-signal.js'));
+
+/** One label as the page expression hands it over. */
+const label = (over) => ({
+  id: 745, slot: 48, barIndex: 286, barTime: 1797253920,
+  text: 'Sell@\n7080.25', style: 'ldn', yLoc: 'ab', ...over,
+});
+const reading = (labels) => ({
+  ok: true, symbol: 'CME_MINI:MES1!', resolution: '1', labels,
+});
+
+test('a reading is recorded, and a second reading never moves first_seen_at', () => {
+  const store = new GymTradeStore(tmpDir());
+  const first = gymSignal.compare({ reading: reading([label()]), stored: [], seenAt: 1000 });
+  assert.deepStrictEqual(store.recordSignalReading(first),
+    { inserted: 1, changed: 0, touched: 1, vanished: 0 });
+
+  // The same label, seen again a minute later, with the chart now quoting a different price.
+  const stored = store.signalsFor('CME_MINI:MES1!', '1');
+  const second = gymSignal.compare({
+    reading: reading([label({ text: 'Sell@\n7081.5' })]), stored, seenAt: 1060,
+  });
+  const counts = store.recordSignalReading(second);
+  assert.strictEqual(counts.inserted, 0, 'the signal is already on record');
+  assert.strictEqual(counts.changed, 1);
+
+  const row = store.signalsFor('CME_MINI:MES1!', '1')[0];
+  assert.strictEqual(row.first_seen_at, 1000, 'never overwritten');
+  assert.strictEqual(row.last_seen_at, 1060, 'but we know we still see it');
+  assert.strictEqual(row.price, 7080.25, 'the record keeps what it said FIRST');
+  const change = store.signalChanges()[0];
+  assert.strictEqual(change.kind, 'PRICE_CHANGED');
+  assert.strictEqual(change.old, '7080.25');
+  assert.strictEqual(change.new, '7081.5');
+  store.close();
+});
+
+test('a signal that leaves the chart is marked vanished, not deleted', () => {
+  const store = new GymTradeStore(tmpDir());
+  store.recordSignalReading(gymSignal.compare({ reading: reading([label()]), stored: [], seenAt: 1000 }));
+  const gone = gymSignal.compare({
+    reading: reading([]), stored: store.signalsFor('CME_MINI:MES1!', '1'), seenAt: 1060,
+  });
+  assert.deepStrictEqual(store.recordSignalReading(gone),
+    { inserted: 0, changed: 1, touched: 0, vanished: 1 });
+  const row = store.signalsFor('CME_MINI:MES1!', '1')[0];
+  assert.strictEqual(row.status, 'vanished');
+  assert.strictEqual(row.side, 'SELL', 'the evidence is kept exactly as recorded');
+  assert.strictEqual(store.signalChanges()[0].kind, 'VANISHED');
+
+  // And when it comes back, it is the same row with a REAPPEARED line beside it.
+  const back = gymSignal.compare({
+    reading: reading([label()]), stored: store.signalsFor('CME_MINI:MES1!', '1'), seenAt: 1120,
+  });
+  store.recordSignalReading(back);
+  assert.strictEqual(store.signalsFor('CME_MINI:MES1!', '1').length, 1);
+  assert.strictEqual(store.signalsFor('CME_MINI:MES1!', '1')[0].status, 'live');
+  assert.strictEqual(store.signalChanges()[0].kind, 'REAPPEARED');
+  store.close();
+});
+
+test('a failed read writes nothing at all', () => {
+  const store = new GymTradeStore(tmpDir());
+  store.recordSignalReading(gymSignal.compare({ reading: reading([label()]), stored: [], seenAt: 1000 }));
+  const blind = gymSignal.compare({
+    reading: { ok: false, error: 'AYN study not on this chart' },
+    stored: store.signalsFor('CME_MINI:MES1!', '1'), seenAt: 1060,
+  });
+  assert.deepStrictEqual(store.recordSignalReading(blind),
+    { inserted: 0, changed: 0, touched: 0, vanished: 0 });
+  const row = store.signalsFor('CME_MINI:MES1!', '1')[0];
+  assert.strictEqual(row.status, 'live', 'we could not look — that is not a disappearance');
+  assert.strictEqual(store.signalChanges().length, 0);
+  store.close();
+});
+
+test('the two tables survive reopening the database, like every other gym table', () => {
+  const dir = tmpDir();
+  const first = new GymTradeStore(dir);
+  first.recordSignalReading(gymSignal.compare({ reading: reading([label()]), stored: [], seenAt: 1000 }));
+  first.close();
+  const again = new GymTradeStore(dir);
+  assert.deepStrictEqual(again.signalCounts(), { signals: 1, live: 1, vanished: 0, changes: 0 });
+  again.close();
+});
